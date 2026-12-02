@@ -55,92 +55,105 @@ class _DropdownPillState extends State<DropdownPill> {
       button: true,
       label: '${widget.semanticLabel}, ${current.label}',
       excludeSemantics: true,
-      child: PopupMenuButton<String>(
-        // No initialValue: the tick marks the pick, so the item doesn't also
-        // need a grey block that ignored the menu's rounded corners.
-        onOpened: () => _setOpen(true),
-        onCanceled: () => _setOpen(false),
-        onSelected: (v) {
-          _setOpen(false);
-          widget.onSelected(v);
-        },
-        clipBehavior: Clip.antiAlias,
-        menuPadding: const EdgeInsets.symmetric(vertical: 6),
-        position: PopupMenuPosition.under,
-        offset: const Offset(0, 6),
-        color: Colors.white,
-        elevation: 8,
-        constraints: const BoxConstraints(minWidth: 180, maxHeight: 360),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: Color(0xFFE6E9F0)),
+      // No grey press block on the items: it filled square to the menu's
+      // edges. The tick and the blue label already show the pick.
+      child: Theme(
+        data: Theme.of(context).copyWith(
+          splashFactory: NoSplash.splashFactory,
+          highlightColor: Colors.transparent,
+          splashColor: Colors.transparent,
+          hoverColor: Colors.transparent,
+          focusColor: Colors.transparent,
         ),
-        itemBuilder: (context) => [
-          for (final o in options)
-            PopupMenuItem<String>(
-              value: o.value,
-              height: 48,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: OneLineText(
-                      o.label,
-                      style: AppTypography.brand(
-                        fontSize: 15,
-                        fontWeight: o.value == selected
-                            ? FontWeight.w800
-                            : FontWeight.w600,
-                        color: o.value == selected
-                            ? AppColors.primary
-                            : Pastels.ink,
+        child: PopupMenuButton<String>(
+          // No initialValue: the tick marks the pick, so the item doesn't also
+          // need a grey block that ignored the menu's rounded corners.
+          onOpened: () => _setOpen(true),
+          onCanceled: () => _setOpen(false),
+          onSelected: (v) {
+            _setOpen(false);
+            widget.onSelected(v);
+          },
+          clipBehavior: Clip.antiAlias,
+          menuPadding: const EdgeInsets.symmetric(vertical: 6),
+          position: PopupMenuPosition.under,
+          offset: const Offset(0, 6),
+          color: Colors.white,
+          elevation: 6,
+          shadowColor: const Color(0x29061633),
+          surfaceTintColor: Colors.transparent,
+          constraints: const BoxConstraints(minWidth: 180, maxHeight: 360),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+            side: const BorderSide(color: Color(0xFFE6E9F0)),
+          ),
+          itemBuilder: (context) => [
+            for (final o in options)
+              PopupMenuItem<String>(
+                value: o.value,
+                height: 48,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OneLineText(
+                        o.label,
+                        style: AppTypography.brand(
+                          fontSize: 15,
+                          fontWeight: o.value == selected
+                              ? FontWeight.w800
+                              : FontWeight.w600,
+                          color: o.value == selected
+                              ? AppColors.primary
+                              : Pastels.ink,
+                        ),
                       ),
                     ),
-                  ),
-                  if (o.value == selected)
-                    const AppIcon(
-                      HugeIcons.strokeRoundedTick02,
-                      size: 18,
-                      strokeWidth: 2.2,
-                      color: AppColors.primary,
-                    ),
-                ],
+                    if (o.value == selected)
+                      const AppIcon(
+                        HugeIcons.strokeRoundedTick02,
+                        size: 18,
+                        strokeWidth: 2.2,
+                        color: AppColors.primary,
+                      ),
+                  ],
+                ),
               ),
+          ],
+          child: Container(
+            height: height,
+            padding: const EdgeInsets.only(left: 18, right: 14),
+            decoration: BoxDecoration(
+              color: Pastels.page,
+              borderRadius: BorderRadius.circular(height),
+              border: Border.all(color: const Color(0xFFDCE3EE)),
             ),
-        ],
-        child: Container(
-          height: height,
-          padding: const EdgeInsets.only(left: 18, right: 14),
-          decoration: BoxDecoration(
-            color: Pastels.page,
-            borderRadius: BorderRadius.circular(height),
-            border: Border.all(color: const Color(0xFFDCE3EE)),
-          ),
-          child: Row(
-            children: [
-              // The label takes the room, so the arrow sits at the far right.
-              Expanded(
-                child: OneLineText(
-                  current.label,
-                  style: AppTypography.brand(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w700,
+            child: Row(
+              children: [
+                // The label takes the room, so the arrow sits at the far right.
+                Expanded(
+                  child: OneLineText(
+                    current.label,
+                    style: AppTypography.brand(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: Pastels.ink,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                AnimatedRotation(
+                  turns: _open ? 0.5 : 0,
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutCubic,
+                  child: const AppIcon(
+                    HugeIcons.strokeRoundedArrowDown01,
+                    size: 18,
+                    strokeWidth: 2,
                     color: Pastels.ink,
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              AnimatedRotation(
-                turns: _open ? 0.5 : 0,
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-                child: const AppIcon(
-                  HugeIcons.strokeRoundedArrowDown01,
-                  size: 18,
-                  strokeWidth: 2,
-                  color: Pastels.ink,
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
