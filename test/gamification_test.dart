@@ -85,7 +85,8 @@ void main() {
 
   group('badges', () {
     List<EarnedBadge> run(List<SessionSummary> s, {int longest = 0}) =>
-        Badges.evaluate(sessions: s, currentStreak: longest, longestStreak: longest);
+        Badges.evaluate(
+            sessions: s, currentStreak: longest, longestStreak: longest);
 
     bool earned(List<EarnedBadge> b, String id) =>
         b.firstWhere((x) => x.def.id == id).earned;
@@ -100,7 +101,8 @@ void main() {
     });
 
     test('an in-progress paper does not count as a paper', () {
-      expect(earned(run([paper(status: 'in_progress')]), 'first_paper'), isFalse);
+      expect(
+          earned(run([paper(status: 'in_progress')]), 'first_paper'), isFalse);
     });
 
     test('comeback needs the pass to come after the fail, not before', () {
@@ -139,9 +141,11 @@ void main() {
     });
 
     test('time-of-day badges read the local hour', () {
-      expect(earned(run([paper(at: DateTime(2026, 8, 16, 23, 30))]), 'night_owl'),
+      expect(
+          earned(run([paper(at: DateTime(2026, 8, 16, 23, 30))]), 'night_owl'),
           isTrue);
-      expect(earned(run([paper(at: DateTime(2026, 8, 16, 6, 30))]), 'early_bird'),
+      expect(
+          earned(run([paper(at: DateTime(2026, 8, 16, 6, 30))]), 'early_bird'),
           isTrue);
       expect(earned(run([paper(at: DateTime(2026, 8, 16, 14))]), 'night_owl'),
           isFalse);

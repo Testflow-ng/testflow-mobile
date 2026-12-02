@@ -226,7 +226,7 @@ class OfflineExam {
     final open = _openSessionFor(subject.id);
     if (open != null && open.remainingSeconds > 0) return open;
 
-    final bank = _store.readBank(subject.id);
+    final bank = await _store.readBank(subject.id);
     if (bank == null || bank.questions.isEmpty) {
       throw const OfflineExamException(
         'This subject is not downloaded. Get it from Settings while you have a '

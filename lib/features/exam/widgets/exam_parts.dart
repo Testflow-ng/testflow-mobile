@@ -215,8 +215,7 @@ class QuestionCard extends StatelessWidget {
         children: [
           Container(
             height: 30,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             decoration: BoxDecoration(
               color: Pastels.lavender.fill,
               borderRadius: BorderRadius.circular(30),

@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/models/exam.dart';
-import '../../core/offline/offline_exam.dart';
 import '../../core/offline/offline_providers.dart';
 import '../../core/providers/data_providers.dart';
 import '../../core/router/app_router.dart';
@@ -69,7 +68,6 @@ class SubjectHistoryView extends StatelessWidget {
     required this.onLoadMore,
     required this.onOpen,
     required this.onContinue,
-    this.waitingToUpload = OfflineExam.owns,
   });
 
   final String code;
@@ -86,7 +84,6 @@ class SubjectHistoryView extends StatelessWidget {
   final VoidCallback onLoadMore;
   final ValueChanged<SessionSummary> onOpen;
   final ValueChanged<SessionSummary> onContinue;
-  final bool Function(String id) waitingToUpload;
 
   @override
   Widget build(BuildContext context) {
@@ -169,7 +166,6 @@ class SubjectHistoryView extends StatelessWidget {
             child: ExamRow(
               session: s,
               now: now,
-              waitingToUpload: waitingToUpload(s.id),
               onTap: () => onOpen(s),
             ),
           ),

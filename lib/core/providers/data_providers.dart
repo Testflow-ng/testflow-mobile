@@ -4,6 +4,8 @@ import '../models/subject.dart';
 import 'api_providers.dart';
 import 'auth_provider.dart';
 import 'cached_provider.dart';
+import '../offline/offline_providers.dart';
+import '../offline/session_replica.dart';
 import '../theme/subject_palette.dart';
 
 /// The three lists the app opens with, all cache-first.
@@ -33,93 +35,71 @@ class SubjectsNotifier extends CachedNotifier<List<Subject>> {
   Object? encode(List<Subject> value) => value.map((s) => s.toJson()).toList();
 }
 
-/// Attempts, cache-first and paginated.
+/// The phone's copy of the student's exam history (see [SessionReplica]).
+final sessionReplicaProvider = Provider<SessionReplica>(
+  (ref) => SessionReplica(ref.watch(offlineStoreProvider).db),
+);
+
+/// The student's exams, read from the phone's own database.
 ///
-/// Only the first page is cached. Later pages are cheap to re-fetch, they are
-/// only reachable after a deliberate scroll, and caching the tail of a list
-/// that grows from the head means constantly rewriting entries that are about
-/// to shift — the first page is the one that has to paint instantly.
-class SessionsNotifier extends CachedNotifier<List<SessionSummary>> {
+/// Offline-first: whatever is on the phone shows at once, then a pull fetches
+/// anything new behind it. Only the very first open on a phone waits for the
+/// server, because there is nothing local to show yet. Everything is local,
+/// so there are no pages to load.
+class SessionsNotifier extends AsyncNotifier<Cached<List<SessionSummary>>> {
   static const pageSize = 20;
 
-  @override
-  String get key =>
-      'sessions:${ref.watch(authProvider.select((s) => s.user?.id))}';
+  bool get hasMore => false;
+  bool get isLoadingMore => false;
+  Future<void> loadMore() async {}
 
-  bool _hasMore = true;
-  bool _loadingMore = false;
-  int _page = 1;
+  Future<void>? _inFlight;
 
-  /// Whether a further page exists. False while nothing has loaded yet.
-  bool get hasMore => _hasMore;
-  bool get isLoadingMore => _loadingMore;
+  String? get _userId => ref.read(authProvider).user?.id;
 
   @override
-  Future<List<SessionSummary>> fetch() async {
-    final first = await ref
-        .read(examRepositoryProvider)
-        .listSessions(page: 1, limit: pageSize);
-    _page = 1;
-    _hasMore = first.hasMore;
-    return first.sessions;
-  }
-
-  /// Appends the next page. Safe to call repeatedly from a scroll listener —
-  /// it is a no-op while one is already in flight or the end has been reached.
-  Future<void> loadMore() async {
-    if (_loadingMore || !_hasMore) return;
-    final current = state.valueOrNull;
-    if (current == null) return;
-
-    _loadingMore = true;
-    // Rebuild so the list can show its footer spinner.
-    state = AsyncData(current.copyWith());
-
-    try {
-      final next = await ref
-          .read(examRepositoryProvider)
-          .listSessions(page: _page + 1, limit: pageSize);
-      _page += 1;
-      _hasMore = next.hasMore;
-      state = AsyncData(
-        current.copyWith(value: [...current.value, ...next.sessions]),
-      );
-    } catch (_) {
-      // Leave the list as it is; the footer stops and the student can scroll
-      // again to retry. A failed page must not discard the pages above it.
-      _hasMore = true;
-    } finally {
-      _loadingMore = false;
-      final latest = state.valueOrNull;
-      if (latest != null) state = AsyncData(latest.copyWith());
+  Future<Cached<List<SessionSummary>>> build() async {
+    final userId = ref.watch(authProvider.select((s) => s.user?.id));
+    if (userId == null) return const Cached(value: []);
+    final replica = ref.read(sessionReplicaProvider);
+    if (!await replica.hasPulled(userId)) {
+      await replica.pull(userId, ref.read(examRepositoryProvider));
+    } else {
+      // Show the local copy now; fetch changes behind it.
+      Future.microtask(refresh);
     }
+    return Cached(value: await replica.all(userId));
   }
 
-  @override
-  List<SessionSummary> decode(Object? raw) => (raw as List<dynamic>)
-      .map((e) => SessionSummary.fromJson(e as Map<String, dynamic>))
-      .toList();
+  /// Pull changes from the server into the phone's copy. With no
+  /// connection it quietly keeps what's there.
+  Future<void> refresh() =>
+      _inFlight ??= _refresh().whenComplete(() => _inFlight = null);
 
-  @override
-  Object? encode(List<SessionSummary> value) =>
-      // Only the first page goes to disk. See the note on the class.
-      value.take(pageSize).map((s) => s.toJson()).toList();
+  Future<void> _refresh() async {
+    final userId = _userId;
+    if (userId == null) return;
+    final replica = ref.read(sessionReplicaProvider);
+    try {
+      await replica.pull(userId, ref.read(examRepositoryProvider));
+    } catch (_) {
+      if (state.hasValue) return;
+      rethrow;
+    }
+    state = AsyncData(Cached(value: await replica.all(userId)));
+  }
 }
 
-class StatsNotifier extends CachedNotifier<StudentStats> {
+/// Totals worked out on the phone from the local history, so they match it
+/// exactly and work offline.
+class StatsNotifier extends AsyncNotifier<Cached<StudentStats>> {
   @override
-  String get key =>
-      'stats:${ref.watch(authProvider.select((s) => s.user?.id))}';
+  Future<Cached<StudentStats>> build() async {
+    final sessions = await ref.watch(sessionsProvider.future);
+    return Cached(value: SessionReplica.statsFrom(sessions.value));
+  }
 
-  @override
-  Future<StudentStats> fetch() => ref.read(examRepositoryProvider).getStats();
-
-  @override
-  StudentStats decode(Object? raw) =>
-      StudentStats.fromJson(raw as Map<String, dynamic>);
-
-  @override
-  Object? encode(StudentStats value) => value.toJson();
+  Future<void> refresh() => ref.read(sessionsProvider.notifier).refresh();
 }
 
 final subjectsProvider =
@@ -143,43 +123,21 @@ class SubjectHistory {
 
 class SubjectHistoryNotifier
     extends FamilyAsyncNotifier<SubjectHistory, String> {
-  int _page = 1;
-  bool _loadingMore = false;
-
   @override
   Future<SubjectHistory> build(String subjectCode) async {
-    _page = 1;
-    final first = await ref.read(examRepositoryProvider).listSessions(
-          page: 1,
-          limit: SessionsNotifier.pageSize,
-          subject: subjectCode,
-        );
-    return SubjectHistory(first.sessions, hasMore: first.hasMore);
+    final all = await ref.watch(sessionsProvider.future);
+    final code = subjectCode.toUpperCase();
+    return SubjectHistory(
+      [
+        for (final s in all.value)
+          if (s.subjectCode.toUpperCase() == code) s,
+      ],
+      hasMore: false,
+    );
   }
 
-  Future<void> loadMore() async {
-    final current = state.valueOrNull;
-    if (_loadingMore || current == null || !current.hasMore) return;
-    _loadingMore = true;
-    try {
-      final next = await ref.read(examRepositoryProvider).listSessions(
-            page: _page + 1,
-            limit: SessionsNotifier.pageSize,
-            subject: arg,
-          );
-      _page += 1;
-      state = AsyncData(
-        SubjectHistory(
-          [...current.sessions, ...next.sessions],
-          hasMore: next.hasMore,
-        ),
-      );
-    } catch (_) {
-      // Keep what is shown; scrolling again retries.
-    } finally {
-      _loadingMore = false;
-    }
-  }
+  /// Everything is local already.
+  Future<void> loadMore() async {}
 }
 
 final subjectHistoryProvider = AsyncNotifierProvider.family<

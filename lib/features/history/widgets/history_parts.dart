@@ -135,13 +135,11 @@ class ExamRow extends StatelessWidget {
     super.key,
     required this.session,
     required this.now,
-    required this.waitingToUpload,
     required this.onTap,
   });
 
   final SessionSummary session;
   final DateTime now;
-  final bool waitingToUpload;
   final VoidCallback onTap;
 
   @override
@@ -195,28 +193,7 @@ class ExamRow extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 3),
-                    if (waitingToUpload)
-                      Row(
-                        children: [
-                          const AppIcon(
-                            HugeIcons.strokeRoundedCloudUpload,
-                            size: 14,
-                            color: AppColors.primary,
-                          ),
-                          const SizedBox(width: 5),
-                          Flexible(
-                            child: OneLineText(
-                              HistoryCopy.waiting,
-                              style: AppTypography.brand(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: AppColors.primary,
-                              ),
-                            ),
-                          ),
-                        ],
-                      )
-                    else if (at != null)
+                    if (at != null)
                       OneLineText(
                         '${HistoryCopy.day(at, now)}, ${HistoryCopy.time(at)}',
                         style: AppTypography.brand(

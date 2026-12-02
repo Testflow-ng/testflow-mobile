@@ -69,13 +69,16 @@ void main() {
         return ResponseBody.fromString(
           ok ? '{"user":"me"}' : '{"error":"unauthorised"}',
           ok ? 200 : 401,
-          headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType]
+          },
         );
       },
     );
   });
 
-  test('without the fix, the retry replays the expired cookie and 401s', () async {
+  test('without the fix, the retry replays the expired cookie and 401s',
+      () async {
     installRefreshInterceptor(dio, stripStaleHeader: false);
 
     await expectLater(
@@ -93,7 +96,8 @@ void main() {
       2,
       reason: 'the expired and fresh tokens were both sent: $retryHeader',
     );
-    expect(retryHeader.indexOf('EXPIRED'), lessThan(retryHeader.indexOf('FRESH')),
+    expect(
+        retryHeader.indexOf('EXPIRED'), lessThan(retryHeader.indexOf('FRESH')),
         reason: 'and the expired one came first, which is the one read');
   });
 

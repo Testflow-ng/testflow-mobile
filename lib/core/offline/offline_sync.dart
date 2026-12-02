@@ -81,7 +81,12 @@ class SyncState {
 /// head of the queue would block every paper behind it.
 class OfflineSyncNotifier extends Notifier<SyncState> {
   StreamSubscription<List<ConnectivityResult>>? _connectivity;
+  Timer? _every;
   Future<void>? _inFlight;
+
+  /// How often to try again while the app is open, on top of the
+  /// connection and launch triggers.
+  static const retryEvery = Duration(minutes: 5);
 
   @override
   SyncState build() {
@@ -91,9 +96,13 @@ class OfflineSyncNotifier extends Notifier<SyncState> {
 
     _connectivity = Connectivity().onConnectivityChanged.listen((results) {
       final online = results.any((r) => r != ConnectivityResult.none);
-      if (online) flush();
+      if (online) sync();
     });
-    ref.onDispose(() => _connectivity?.cancel());
+    _every = Timer.periodic(retryEvery, (_) => sync());
+    ref.onDispose(() {
+      _connectivity?.cancel();
+      _every?.cancel();
+    });
 
     // The count is read straight off disk so the badge is right on the first
     // frame, before any network work happens.
@@ -111,6 +120,17 @@ class OfflineSyncNotifier extends Notifier<SyncState> {
   /// Re-read the queue length from disk. Called after a paper is filed.
   void refreshPending() {
     state = state.copyWith(pending: _pendingAttempts().length);
+  }
+
+  /// Send the outbox, then pull anything new into the phone's copy.
+  Future<void> sync() async {
+    await flush();
+    if (_userId == null) return;
+    try {
+      await ref.read(sessionsProvider.notifier).refresh();
+    } catch (_) {
+      // Offline: the local copy stays as it is.
+    }
   }
 
   /// Push everything waiting. Safe to call from anywhere, as often as you like:
@@ -157,6 +177,12 @@ class OfflineSyncNotifier extends Notifier<SyncState> {
               'Sign in again to upload the papers you took offline.';
           break;
         }
+        if (error.status == 408 || error.status == 429) {
+          // Busy or slow, not a refusal: try again later.
+          await store.markAttemptFailed(userId, attempt.clientId);
+          stoppedBecause = 'The server is busy. It will try again shortly.';
+          break;
+        }
         if (error.status >= 400 && error.status < 500) {
           // The server will never accept this one - the questions were
           // retired, or the body is malformed. Filing it as sent stops it
@@ -192,8 +218,9 @@ class OfflineSyncNotifier extends Notifier<SyncState> {
       // The attempts are now real sessions on the server, so the lists that
       // show them have to be told. Failures here are ignored: the sync itself
       // succeeded, and a stale list corrects on the next pull.
-      unawaited(ref.read(sessionsProvider.notifier).refresh());
-      unawaited(ref.read(statsProvider.notifier).refresh());
+      unawaited(
+        ref.read(sessionsProvider.notifier).refresh().catchError((_) {}),
+      );
     }
   }
 }

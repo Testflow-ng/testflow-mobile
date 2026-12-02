@@ -1,365 +1,411 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../db/app_database.dart';
 import 'bank.dart';
 
-/// Everything the offline features keep on the phone.
+/// Everything the offline features keep on the phone, in the SQLite database
+/// ([AppDatabase]).
 ///
-/// ## The three things stored, and why they are stored differently
+/// The small, often-read parts (which banks exist, the outbox, papers in
+/// progress) are mirrored in memory when the store opens, so the screens that
+/// ask "is this downloaded?" or "how many are waiting?" get an answer without
+/// waiting. Every change is written to the database first; the mirror only
+/// changes after the write succeeds. The big part, a bank's questions, is read
+/// from the database when an exam starts.
 ///
-/// **Banks** are large and shared. A subject's questions are the same
-/// whichever student is signed in, so they live outside any per-user folder and
-/// survive a sign-out - otherwise switching accounts on a shared handset would
-/// throw away a download that took twenty minutes over a bad connection. A
-/// separate manifest holds the small facts the downloads screen needs, so
-/// listing them never parses a megabyte of questions.
-///
-/// **The outbox** is per user and must never be lost. It holds papers already
-/// sat, which is the one kind of data in this app that cannot be re-derived
-/// from anywhere else. It is written whole on every change: a few kilobytes,
-/// and an atomic replace is worth more here than an append log would be.
-///
-/// **Live sessions** are per user and disposable. If the phone dies mid-paper
-/// the student resumes from the last saved answer; if the file is corrupt the
-/// worst case is one lost practice attempt.
-///
-/// ## Why files rather than SharedPreferences
-///
-/// Same reason as [ResponseCache]: SharedPreferences loads its whole store into
-/// memory on the platform thread at startup, and a question bank parked there
-/// would make every cold start slower to save one that happens rarely.
+/// - **Banks** are shared by every account on the phone and survive sign-out.
+/// - **The outbox** is per user and must never be lost: it holds papers sat
+///   offline that exist nowhere else yet.
+/// - **Papers in progress** are per user and cleared on sign-out.
 class OfflineStore {
-  OfflineStore._(this._root);
+  OfflineStore._(this.db);
 
-  final Directory _root;
+  final AppDatabase db;
 
   static OfflineStore? _instance;
 
-  static Future<OfflineStore> create() async {
-    if (_instance != null) return _instance!;
-    final support = await getApplicationSupportDirectory();
-    final root = Directory('${support.path}/offline');
-    if (!root.existsSync()) root.createSync(recursive: true);
-    return _instance = OfflineStore._(root);
+  final Map<String, BankMeta> _banks = {};
+  final Map<String, OfflineAttempt> _attempts = {};
+  final Map<String, ({String userId, bool pending, DateTime? sentAt})>
+      _attemptState = {};
+  final Map<String, Map<String, Map<String, dynamic>>> _live = {};
+
+  static Future<OfflineStore> create({AppDatabase? database}) async {
+    if (_instance != null && database == null) return _instance!;
+    final store = OfflineStore._(database ?? AppDatabase.open());
+    if (database == null) await store._importOldFiles();
+    await store._load();
+    if (database == null) _instance = store;
+    return store;
   }
 
-  Directory get _banksDir => _ensure('${_root.path}/banks');
-
-  Directory _outboxDir(String userId) =>
-      _ensure('${_root.path}/outbox/${_safe(userId)}');
-
-  Directory _liveDir(String userId) =>
-      _ensure('${_root.path}/live/${_safe(userId)}');
-
-  Directory _ensure(String path) {
-    final dir = Directory(path);
-    if (!dir.existsSync()) dir.createSync(recursive: true);
-    return dir;
+  Future<void> _load() async {
+    _banks.clear();
+    for (final b in await db.select(db.banks).get()) {
+      _banks[b.subjectId] = BankMeta(
+        subjectId: b.subjectId,
+        subjectCode: b.subjectCode,
+        subjectTitle: b.subjectTitle,
+        version: b.version,
+        questionCount: b.questionCount,
+        bytes: b.bytes,
+        downloadedAt: b.downloadedAt,
+      );
+    }
+    _attempts.clear();
+    _attemptState.clear();
+    for (final a in await db.select(db.attempts).get()) {
+      try {
+        _attempts[a.clientId] = OfflineAttempt.fromJson(
+          jsonDecode(a.data) as Map<String, dynamic>,
+        ).copyWith(attempts: a.tries);
+        _attemptState[a.clientId] =
+            (userId: a.userId, pending: a.pending, sentAt: a.sentAt);
+      } catch (error) {
+        // One unreadable row must not strand the rest of the queue.
+        debugPrint('OfflineStore: unreadable attempt ${a.clientId} - $error');
+      }
+    }
+    _live.clear();
+    for (final l in await db.select(db.liveSessions).get()) {
+      try {
+        (_live[l.userId] ??= {})[l.id] =
+            jsonDecode(l.data) as Map<String, dynamic>;
+      } catch (_) {
+        await (db.delete(db.liveSessions)
+              ..where((t) => t.userId.equals(l.userId) & t.id.equals(l.id)))
+            .go();
+      }
+    }
   }
-
-  /// Ids come from the server and are hex, but a stray one must never be able
-  /// to walk out of the folder it belongs in.
-  static String _safe(String id) =>
-      id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
 
   // ---------------------------------------------------------------- banks
 
-  File _bankFile(String subjectId) =>
-      File('${_banksDir.path}/${_safe(subjectId)}.json');
+  /// Every downloaded bank, newest first.
+  List<BankMeta> banks() => _banks.values.toList()
+    ..sort((a, b) => b.downloadedAt.compareTo(a.downloadedAt));
 
-  File get _manifestFile => File('${_banksDir.path}/manifest.json');
+  BankMeta? bankMeta(String subjectId) => _banks[subjectId];
 
-  /// Every downloaded bank, newest first. Cheap: reads one small file.
-  List<BankMeta> banks() {
-    final raw = _readJson(_manifestFile);
-    if (raw is! Map<String, dynamic>) return const [];
-    final metas = raw.values
-        .whereType<Map<String, dynamic>>()
-        .map(BankMeta.fromJson)
-        .toList()
-      ..sort((a, b) => b.downloadedAt.compareTo(a.downloadedAt));
-    return metas;
-  }
+  bool hasBank(String subjectId) => _banks.containsKey(subjectId);
 
-  BankMeta? bankMeta(String subjectId) {
-    final raw = _readJson(_manifestFile);
-    if (raw is! Map<String, dynamic>) return null;
-    final entry = raw[subjectId];
-    if (entry is! Map<String, dynamic>) return null;
-    return BankMeta.fromJson(entry);
-  }
-
-  bool hasBank(String subjectId) =>
-      bankMeta(subjectId) != null && _bankFile(subjectId).existsSync();
-
-  QuestionBank? readBank(String subjectId) {
-    final file = _bankFile(subjectId);
-    if (!file.existsSync()) return null;
+  Future<QuestionBank?> readBank(String subjectId) async {
+    final meta = _banks[subjectId];
+    if (meta == null) return null;
     try {
-      return QuestionBank.fromJson(
-        jsonDecode(file.readAsStringSync()) as Map<String, dynamic>,
+      final rows = await (db.select(db.bankQuestions)
+            ..where((t) => t.subjectId.equals(subjectId))
+            ..orderBy([(t) => OrderingTerm(expression: t.position)]))
+          .get();
+      return QuestionBank(
+        subjectId: meta.subjectId,
+        subjectCode: meta.subjectCode,
+        subjectTitle: meta.subjectTitle,
+        version: meta.version,
+        questions: [
+          for (final r in rows)
+            BankQuestion.fromJson(jsonDecode(r.data) as Map<String, dynamic>),
+        ],
       );
     } catch (error) {
-      // A half-written file must not brick the subject. Drop it and let the
+      // A damaged bank must not brick the subject: drop it and let the
       // student download again.
       debugPrint('OfflineStore: unreadable bank $subjectId - $error');
-      removeBank(subjectId);
+      await removeBank(subjectId);
       return null;
     }
   }
 
   Future<BankMeta> writeBank(QuestionBank bank) async {
-    final payload = jsonEncode(bank.toJson());
-    await _writeAtomic(_bankFile(bank.subjectId), payload);
-
+    var bytes = 0;
+    final rows = <BankQuestionsCompanion>[];
+    for (var i = 0; i < bank.questions.length; i++) {
+      final q = bank.questions[i];
+      final data = jsonEncode(q.toJson());
+      bytes += utf8.encode(data).length;
+      rows.add(
+        BankQuestionsCompanion.insert(
+          subjectId: bank.subjectId,
+          questionId: q.id,
+          position: i,
+          data: data,
+        ),
+      );
+    }
     final meta = BankMeta(
       subjectId: bank.subjectId,
       subjectCode: bank.subjectCode,
       subjectTitle: bank.subjectTitle,
       version: bank.version,
       questionCount: bank.questions.length,
-      bytes: utf8.encode(payload).length,
+      bytes: bytes,
       downloadedAt: DateTime.now(),
     );
-
-    final manifest = _readJson(_manifestFile);
-    final map = manifest is Map<String, dynamic>
-        ? Map<String, dynamic>.from(manifest)
-        : <String, dynamic>{};
-    map[bank.subjectId] = meta.toJson();
-    await _writeAtomic(_manifestFile, jsonEncode(map));
-
+    // All or nothing: a half-saved bank is never visible.
+    await db.transaction(() async {
+      await (db.delete(db.bankQuestions)
+            ..where((t) => t.subjectId.equals(bank.subjectId)))
+          .go();
+      await db.batch((b) => b.insertAll(db.bankQuestions, rows));
+      await db.into(db.banks).insertOnConflictUpdate(
+            BanksCompanion.insert(
+              subjectId: meta.subjectId,
+              subjectCode: meta.subjectCode,
+              subjectTitle: meta.subjectTitle,
+              version: meta.version,
+              questionCount: meta.questionCount,
+              bytes: meta.bytes,
+              downloadedAt: meta.downloadedAt,
+            ),
+          );
+    });
+    _banks[bank.subjectId] = meta;
     return meta;
   }
 
   Future<void> removeBank(String subjectId) async {
-    final file = _bankFile(subjectId);
-    if (file.existsSync()) await file.delete();
-
-    final manifest = _readJson(_manifestFile);
-    if (manifest is Map<String, dynamic>) {
-      final map = Map<String, dynamic>.from(manifest)..remove(subjectId);
-      await _writeAtomic(_manifestFile, jsonEncode(map));
-    }
+    await db.transaction(() async {
+      await (db.delete(db.bankQuestions)
+            ..where((t) => t.subjectId.equals(subjectId)))
+          .go();
+      await (db.delete(db.banks)..where((t) => t.subjectId.equals(subjectId)))
+          .go();
+    });
+    _banks.remove(subjectId);
   }
 
-  /// Total bytes across every bank, for the line the settings screen prints.
-  int totalBankBytes() => banks().fold(0, (sum, meta) => sum + meta.bytes);
+  /// Total bytes across every bank, for the storage line.
+  int totalBankBytes() => _banks.values.fold(0, (sum, m) => sum + m.bytes);
+
+  Future<void> clearBanks() async {
+    await db.transaction(() async {
+      await db.delete(db.bankQuestions).go();
+      await db.delete(db.banks).go();
+    });
+    _banks.clear();
+  }
 
   // --------------------------------------------------------------- outbox
 
-  File _outboxFile(String userId) =>
-      File('${_outboxDir(userId).path}/queue.json');
-
-  /// Papers waiting to sync, oldest first - they are flushed in the order they
-  /// were sat, so a student's history reads correctly once it lands.
-  List<OfflineAttempt> outbox(String userId) {
-    final raw = _readJson(_outboxFile(userId));
-    if (raw is! List) return const [];
-    final attempts = <OfflineAttempt>[];
-    for (final entry in raw) {
-      if (entry is! Map<String, dynamic>) continue;
-      try {
-        attempts.add(OfflineAttempt.fromJson(entry));
-      } catch (error) {
-        // One unreadable row must not strand the rest of the queue.
-        debugPrint('OfflineStore: dropping unreadable outbox row - $error');
-      }
-    }
-    attempts.sort((a, b) => a.submittedAt.compareTo(b.submittedAt));
-    return attempts;
-  }
+  /// Papers waiting to upload, oldest first, so history reads in order once
+  /// they land.
+  List<OfflineAttempt> outbox(String userId) => [
+        for (final e in _attemptState.entries)
+          if (e.value.userId == userId && e.value.pending) _attempts[e.key]!,
+      ]..sort((a, b) => a.submittedAt.compareTo(b.submittedAt));
 
   Future<void> enqueue(String userId, OfflineAttempt attempt) async {
-    final queue = outbox(userId)
-        .where((a) => a.clientId != attempt.clientId)
-        .toList()
-      ..add(attempt);
-    await _writeOutbox(userId, queue);
+    await db.into(db.attempts).insertOnConflictUpdate(
+          AttemptsCompanion.insert(
+            clientId: attempt.clientId,
+            userId: userId,
+            data: jsonEncode(attempt.toJson()),
+            pending: true,
+            tries: Value(attempt.attempts),
+            submittedAt: attempt.submittedAt,
+          ),
+        );
+    _attempts[attempt.clientId] = attempt;
+    _attemptState[attempt.clientId] =
+        (userId: userId, pending: true, sentAt: null);
   }
 
   Future<void> dequeue(String userId, String clientId) async {
-    final queue = outbox(userId).where((a) => a.clientId != clientId).toList();
-    await _writeOutbox(userId, queue);
+    await (db.delete(db.attempts)
+          ..where((t) => t.clientId.equals(clientId) & t.userId.equals(userId)))
+        .go();
+    _attempts.remove(clientId);
+    _attemptState.remove(clientId);
   }
 
   Future<void> markAttemptFailed(String userId, String clientId) async {
-    final queue = [
-      for (final a in outbox(userId))
-        if (a.clientId == clientId) a.copyWith(attempts: a.attempts + 1) else a,
-    ];
-    await _writeOutbox(userId, queue);
+    final a = _attempts[clientId];
+    if (a == null) return;
+    final next = a.copyWith(attempts: a.attempts + 1);
+    await (db.update(db.attempts)..where((t) => t.clientId.equals(clientId)))
+        .write(AttemptsCompanion(tries: Value(next.attempts)));
+    _attempts[clientId] = next;
   }
 
-  Future<void> _writeOutbox(String userId, List<OfflineAttempt> queue) =>
-      _writeAtomic(
-        _outboxFile(userId),
-        jsonEncode(queue.map((a) => a.toJson()).toList()),
-      );
-
-  File _archiveFile(String userId) =>
-      File('${_outboxDir(userId).path}/sent.json');
-
-  /// Attempts that have synced, kept briefly.
-  ///
-  /// Deleting one the moment the server acknowledged it would break the
-  /// obvious thing: the student taps their result, the flush lands while the
-  /// screen is opening, and the paper they just sat is suddenly gone. Holding
-  /// the last few costs a few kilobytes and makes that impossible.
+  /// Sent papers kept per user, so a result opened just as its upload lands
+  /// never vanishes from under the student.
   static const _archiveLimit = 30;
 
+  /// The server has it: no longer pending, kept for a while.
   Future<void> archive(String userId, OfflineAttempt attempt) async {
-    final kept = [
-      attempt,
-      ..._archived(userId).where((a) => a.clientId != attempt.clientId),
-    ].take(_archiveLimit).toList();
-
-    await _writeAtomic(
-      _archiveFile(userId),
-      jsonEncode(kept.map((a) => a.toJson()).toList()),
-    );
-    await dequeue(userId, attempt.clientId);
-  }
-
-  List<OfflineAttempt> _archived(String userId) {
-    final raw = _readJson(_archiveFile(userId));
-    if (raw is! List) return const [];
-    final out = <OfflineAttempt>[];
-    for (final row in raw.whereType<Map<String, dynamic>>()) {
-      try {
-        out.add(OfflineAttempt.fromJson(row));
-      } catch (_) {
-        // Skip an unreadable row rather than losing the rest.
+    final now = DateTime.now();
+    await db.transaction(() async {
+      await (db.update(db.attempts)
+            ..where((t) => t.clientId.equals(attempt.clientId)))
+          .write(AttemptsCompanion(
+              pending: const Value(false), sentAt: Value(now)));
+      final sent = await (db.select(db.attempts)
+            ..where((t) => t.userId.equals(userId) & t.pending.equals(false))
+            ..orderBy([(t) => OrderingTerm.desc(t.sentAt)]))
+          .get();
+      for (final old in sent.skip(_archiveLimit)) {
+        await (db.delete(db.attempts)
+              ..where((t) => t.clientId.equals(old.clientId)))
+            .go();
+        _attempts.remove(old.clientId);
+        _attemptState.remove(old.clientId);
       }
+    });
+    if (_attempts.containsKey(attempt.clientId)) {
+      _attemptState[attempt.clientId] =
+          (userId: userId, pending: false, sentAt: now);
     }
-    return out;
   }
 
-  /// The marked paper for an offline attempt, whether it is still waiting or
-  /// has just gone up. This is what the result screen reads.
-  OfflineAttempt? attempt(String userId, String clientId) {
-    for (final a in outbox(userId)) {
-      if (a.clientId == clientId) return a;
-    }
-    for (final a in _archived(userId)) {
-      if (a.clientId == clientId) return a;
-    }
-    return null;
-  }
+  /// The marked paper for an offline attempt, waiting or just sent.
+  OfflineAttempt? attempt(String userId, String clientId) =>
+      _attemptState[clientId]?.userId == userId ? _attempts[clientId] : null;
 
   // --------------------------------------------------------- live sessions
 
-  File _liveFile(String userId, String id) =>
-      File('${_liveDir(userId).path}/${_safe(id)}.json');
+  Map<String, dynamic>? readLive(String userId, String id) =>
+      _live[userId]?[id];
 
-  Map<String, dynamic>? readLive(String userId, String id) {
-    final file = _liveFile(userId, id);
-    if (!file.existsSync()) return null;
-    try {
-      return jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
-    } catch (error) {
-      debugPrint('OfflineStore: unreadable live session $id - $error');
-      unawaitedDelete(file);
-      return null;
-    }
+  Future<void> writeLive(
+    String userId,
+    String id,
+    Map<String, dynamic> data,
+  ) async {
+    await db.into(db.liveSessions).insertOnConflictUpdate(
+          LiveSessionsCompanion.insert(
+            userId: userId,
+            id: id,
+            data: jsonEncode(data),
+            updatedAt: DateTime.now(),
+          ),
+        );
+    (_live[userId] ??= {})[id] = data;
   }
-
-  Future<void> writeLive(String userId, String id, Map<String, dynamic> data) =>
-      _writeAtomic(_liveFile(userId, id), jsonEncode(data));
 
   Future<void> removeLive(String userId, String id) async {
-    final file = _liveFile(userId, id);
-    if (file.existsSync()) await file.delete();
+    await (db.delete(db.liveSessions)
+          ..where((t) => t.userId.equals(userId) & t.id.equals(id)))
+        .go();
+    _live[userId]?.remove(id);
   }
 
-  /// Any unfinished offline paper, so home can offer to resume it the way it
-  /// does for a server session.
-  List<Map<String, dynamic>> liveSessions(String userId) {
-    final dir = _liveDir(userId);
-    final out = <Map<String, dynamic>>[];
-    for (final entity in dir.listSync()) {
-      if (entity is! File || !entity.path.endsWith('.json')) continue;
-      try {
-        final data = jsonDecode(entity.readAsStringSync());
-        if (data is Map<String, dynamic>) out.add(data);
-      } catch (_) {
-        unawaitedDelete(entity);
-      }
-    }
-    return out;
-  }
+  List<Map<String, dynamic>> liveSessions(String userId) =>
+      [...?_live[userId]?.values];
 
   // ------------------------------------------------------------ lifecycle
 
-  /// Sign-out.
-  ///
-  /// Unfinished papers go - they are practice, and the next person to sign in
-  /// on this phone should not find someone's half-done exam. The **outbox
-  /// stays**: it holds work already sat that exists nowhere else yet, and
-  /// signing out is not consent to throw it away. It is keyed by user id, so
-  /// the next account cannot see it, and it flushes when its owner signs back
-  /// in.
+  /// Sign-out: unfinished papers go; the outbox stays (it's work that exists
+  /// nowhere else yet, keyed by user so the next account can't see it).
   Future<void> clearLive(String userId) async {
-    final dir = _liveDir(userId);
-    if (dir.existsSync()) await dir.delete(recursive: true);
+    await (db.delete(db.liveSessions)..where((t) => t.userId.equals(userId)))
+        .go();
+    _live.remove(userId);
   }
 
-  /// Account deletion. Now everything of theirs goes, outbox included - there
-  /// is no longer an account for it to sync to.
+  /// Account deletion: everything of theirs goes, outbox and history copy too.
   Future<void> clearUser(String userId) async {
-    for (final dir in [_outboxDir(userId), _liveDir(userId)]) {
-      if (dir.existsSync()) await dir.delete(recursive: true);
-    }
+    await db.transaction(() async {
+      await (db.delete(db.attempts)..where((t) => t.userId.equals(userId)))
+          .go();
+      await (db.delete(db.liveSessions)..where((t) => t.userId.equals(userId)))
+          .go();
+      await (db.delete(db.sessions)..where((t) => t.userId.equals(userId)))
+          .go();
+      await (db.delete(db.syncCursors)..where((t) => t.userId.equals(userId)))
+          .go();
+    });
+    _attemptState.removeWhere((id, s) {
+      final mine = s.userId == userId;
+      if (mine) _attempts.remove(id);
+      return mine;
+    });
+    _live.remove(userId);
   }
 
-  /// Explicit "free up space", from the downloads screen.
-  Future<void> clearBanks() async {
-    if (_banksDir.existsSync()) {
-      await _banksDir.delete(recursive: true);
-      _banksDir.createSync(recursive: true);
-    }
-  }
+  // ------------------------------------------------ one-time file import
 
-  // -------------------------------------------------------------- plumbing
-
-  Object? _readJson(File file) {
-    if (!file.existsSync()) return null;
+  /// Earlier versions kept these as JSON files. Move them into the database
+  /// once, then delete the files. A file that can't be read is skipped, never
+  /// fatal.
+  Future<void> _importOldFiles() async {
+    final Directory root;
     try {
-      return jsonDecode(file.readAsStringSync());
+      root =
+          Directory('${(await getApplicationSupportDirectory()).path}/offline');
+    } catch (_) {
+      return;
+    }
+    if (!root.existsSync()) return;
+    await importLegacyFolder(root);
+    try {
+      await root.delete(recursive: true);
     } catch (error) {
-      debugPrint('OfflineStore: unreadable ${file.path} - $error');
-      return null;
+      debugPrint('OfflineStore: could not remove old files - $error');
     }
   }
 
-  /// Write beside the target and rename over it.
-  ///
-  /// A phone that dies mid-write is the ordinary case for this feature -
-  /// students hit "download" and put the handset in a pocket. Renaming is
-  /// atomic on both platforms' filesystems, so the reader sees either the old
-  /// file or the new one and never a truncated half.
-  Future<void> _writeAtomic(File file, String contents) async {
-    final temp = File('${file.path}.tmp');
-    try {
-      await temp.writeAsString(contents, flush: true);
-      await temp.rename(file.path);
-    } catch (error) {
-      debugPrint('OfflineStore: could not write ${file.path} - $error');
-      if (temp.existsSync()) {
+  @visibleForTesting
+  Future<void> importLegacyFolder(Directory root) async {
+    Object? read(File f) {
+      try {
+        return f.existsSync() ? jsonDecode(f.readAsStringSync()) : null;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    // Banks.
+    final banksDir = Directory('${root.path}/banks');
+    final manifest = read(File('${banksDir.path}/manifest.json'));
+    if (manifest is Map<String, dynamic>) {
+      for (final id in manifest.keys) {
+        final raw = read(File('${banksDir.path}/$id.json'));
+        if (raw is! Map<String, dynamic>) continue;
         try {
-          await temp.delete();
-        } catch (_) {
-          // Nothing useful to do; the next write overwrites it.
+          await writeBank(QuestionBank.fromJson(raw));
+        } catch (_) {}
+      }
+    }
+
+    // Outbox and sent papers, per user.
+    final outboxRoot = Directory('${root.path}/outbox');
+    if (outboxRoot.existsSync()) {
+      for (final dir in outboxRoot.listSync().whereType<Directory>()) {
+        final userId = dir.uri.pathSegments.where((s) => s.isNotEmpty).last;
+        for (final (file, pending) in [
+          ('queue.json', true),
+          ('sent.json', false)
+        ]) {
+          final raw = read(File('${dir.path}/$file'));
+          if (raw is! List) continue;
+          for (final row in raw.whereType<Map<String, dynamic>>()) {
+            try {
+              final a = OfflineAttempt.fromJson(row);
+              await enqueue(userId, a);
+              if (!pending) await archive(userId, a);
+            } catch (_) {}
+          }
         }
       }
-      rethrow;
     }
-  }
 
-  void unawaitedDelete(File file) {
-    file.delete().catchError((_) => file);
+    // Papers in progress, per user.
+    final liveRoot = Directory('${root.path}/live');
+    if (liveRoot.existsSync()) {
+      for (final dir in liveRoot.listSync().whereType<Directory>()) {
+        final userId = dir.uri.pathSegments.where((s) => s.isNotEmpty).last;
+        for (final f in dir.listSync().whereType<File>()) {
+          final raw = read(f);
+          if (raw is Map<String, dynamic> && raw['id'] is String) {
+            await writeLive(userId, raw['id'] as String, raw);
+          }
+        }
+      }
+    }
   }
 }

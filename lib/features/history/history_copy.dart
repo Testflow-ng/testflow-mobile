@@ -18,7 +18,6 @@ class HistoryCopy {
   static const yourExams = 'Your exams';
   static String correct(int c, int t) => '$c of $t correct';
   static const notFinished = 'Not finished yet';
-  static const waiting = 'Waiting to upload';
   static const today = 'Today';
   static const yesterday = 'Yesterday';
 

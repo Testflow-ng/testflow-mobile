@@ -154,37 +154,28 @@ class _AllSubjectsViewState extends State<AllSubjectsView> {
                       ),
                     ),
                     const SizedBox(height: 16),
-                    Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(
-                          child: PillField(
-                            controller: _search,
-                            hint: PracticeCopy.allSearch,
-                            textInputAction: TextInputAction.search,
-                            onChanged: (v) => setState(() => _query = v),
-                          ),
-                        ),
-                        if (levels.length > 1) ...[
-                          const SizedBox(width: 8),
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 140),
-                            child: DropdownPill(
-                              semanticLabel: PracticeCopy.chooseLevel,
-                              selected: _level ?? '',
-                              onSelected: (v) =>
-                                  setState(() => _level = v.isEmpty ? null : v),
-                              options: [
-                                const DropdownOption(
-                                    '', PracticeCopy.allLevels),
-                                for (final l in levels)
-                                  DropdownOption(l, PracticeCopy.level(l)),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ],
+                    // Search gets the full width; the level filter sits
+                    // under it, full width too.
+                    PillField(
+                      controller: _search,
+                      hint: PracticeCopy.allSearch,
+                      textInputAction: TextInputAction.search,
+                      onChanged: (v) => setState(() => _query = v),
                     ),
+                    if (levels.length > 1) ...[
+                      const SizedBox(height: 10),
+                      DropdownPill(
+                        semanticLabel: PracticeCopy.chooseLevel,
+                        selected: _level ?? '',
+                        onSelected: (v) =>
+                            setState(() => _level = v.isEmpty ? null : v),
+                        options: [
+                          const DropdownOption('', PracticeCopy.allLevels),
+                          for (final l in levels)
+                            DropdownOption(l, PracticeCopy.level(l)),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 16),
                   ],
                 ),

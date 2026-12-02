@@ -91,7 +91,7 @@ class _TestFlowAppState extends ConsumerState<TestFlowApp>
   /// signal usually puts the phone away.
   void _onForeground() {
     ref.read(notificationsProvider.notifier).markOpened();
-    ref.read(offlineSyncProvider.notifier).flush();
+    ref.read(offlineSyncProvider.notifier).sync();
   }
 
   @override

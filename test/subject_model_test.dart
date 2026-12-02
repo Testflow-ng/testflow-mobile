@@ -41,8 +41,26 @@ void main() {
     // meaningful against real inputs: three-letter codes have little entropy
     // in their low bits, which is what broke the first two attempts.
     const realPrefixes = [
-      'ACC', 'AGG', 'BIO', 'CHM', 'CYB', 'ECO', 'ENG', 'GST', 'LIB', 'MTH',
-      'PHY', 'SEN', 'STA', 'CSC', 'BUS', 'POL', 'HIS', 'GEO', 'FRN', 'MCB',
+      'ACC',
+      'AGG',
+      'BIO',
+      'CHM',
+      'CYB',
+      'ECO',
+      'ENG',
+      'GST',
+      'LIB',
+      'MTH',
+      'PHY',
+      'SEN',
+      'STA',
+      'CSC',
+      'BUS',
+      'POL',
+      'HIS',
+      'GEO',
+      'FRN',
+      'MCB',
     ];
 
     test('one department is one colour, whatever the course number', () {
@@ -136,9 +154,26 @@ void main() {
 
     test('past eight departments it degrades rather than looping', () {
       const catalogue = [
-        'ACC', 'AGG', 'BIO', 'CHM', 'CYB', 'ECO', 'ENG', 'GST',
-        'LIB', 'MTH', 'PHY', 'SEN', 'STA', 'CSC', 'BUS', 'POL',
-        'HIS', 'GEO', 'FRN', 'MCB',
+        'ACC',
+        'AGG',
+        'BIO',
+        'CHM',
+        'CYB',
+        'ECO',
+        'ENG',
+        'GST',
+        'LIB',
+        'MTH',
+        'PHY',
+        'SEN',
+        'STA',
+        'CSC',
+        'BUS',
+        'POL',
+        'HIS',
+        'GEO',
+        'FRN',
+        'MCB',
       ];
       final tints = SubjectTints.forCodes(catalogue);
       // Every colour in play, and nothing crashed on the ninth prefix.

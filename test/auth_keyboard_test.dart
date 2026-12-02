@@ -41,7 +41,8 @@ void main() {
         await tester.pump(const Duration(milliseconds: 800));
 
         final box = tester.getRect(fields.at(i));
-        expect(box.top, greaterThanOrEqualTo(0), reason: 'field $i is above the screen');
+        expect(box.top, greaterThanOrEqualTo(0),
+            reason: 'field $i is above the screen');
         expect(
           box.bottom,
           lessThanOrEqualTo(screen.height - keyboard),

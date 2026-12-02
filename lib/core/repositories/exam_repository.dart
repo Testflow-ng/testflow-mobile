@@ -107,8 +107,56 @@ class ExamRepository {
     return SessionSummary.fromJson(data['session'] as Map<String, dynamic>);
   }
 
+  /// Everything of this student's that changed after [since] (a cursor the
+  /// last pull returned, or null for everything), one page at a time.
+  Future<SyncPage> pull({String? since, int limit = 200}) async {
+    final data = await _client.get(
+      '/api/sync/pull',
+      query: {
+        if (since != null) 'since': since,
+        'limit': '$limit',
+      },
+    );
+    return SyncPage(
+      rows: [
+        for (final raw in data['sessions'] as List<dynamic>)
+          SyncedSession.fromJson(raw as Map<String, dynamic>),
+      ],
+      cursor: data['cursor'] as String?,
+      hasMore: data['hasMore'] as bool? ?? false,
+    );
+  }
+
   Future<StudentStats> getStats() async {
     final data = await _client.get('/api/exam-sessions/stats');
     return StudentStats.fromJson(data['stats'] as Map<String, dynamic>);
   }
+}
+
+/// One exam row from a sync pull: the summary plus what the phone needs to
+/// keep its copy straight.
+class SyncedSession {
+  const SyncedSession(this.summary, {this.updatedAt, this.clientId});
+
+  final SessionSummary summary;
+  final DateTime? updatedAt;
+
+  /// Set when the exam was sat offline on a phone.
+  final String? clientId;
+
+  factory SyncedSession.fromJson(Map<String, dynamic> json) => SyncedSession(
+        SessionSummary.fromJson(json),
+        updatedAt: json['updatedAt'] == null
+            ? null
+            : DateTime.tryParse(json['updatedAt'] as String),
+        clientId: json['clientId'] as String?,
+      );
+}
+
+class SyncPage {
+  const SyncPage({required this.rows, this.cursor, required this.hasMore});
+
+  final List<SyncedSession> rows;
+  final String? cursor;
+  final bool hasMore;
 }

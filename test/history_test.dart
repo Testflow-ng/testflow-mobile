@@ -109,7 +109,6 @@ Widget _subject({
         onLoadMore: onLoadMore ?? () {},
         onOpen: onOpen ?? (_) {},
         onContinue: onContinue ?? (_) {},
-        waitingToUpload: (id) => id.startsWith('local-'),
       ),
     );
 
@@ -254,7 +253,8 @@ void main() {
 
       final row = find.text('17 of 20 correct');
       await tester.scrollUntilVisible(row, 200);
-      expect(find.text('Waiting to upload'), findsOneWidget);
+      await tester.ensureVisible(row);
+      await _settle(tester);
       await tester.tap(row);
       expect(opened?.id, 'local-1');
 
