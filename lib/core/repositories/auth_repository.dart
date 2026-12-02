@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 import '../api/api_client.dart';
 import '../models/user.dart';
 
@@ -13,19 +15,18 @@ class AuthRepository {
 
   const AuthRepository(this._client);
 
+  /// The register endpoint validates with a strict zod schema: any key beyond
+  /// these four is rejected outright with `Unrecognized key: "<name>"`, and the
+  /// whole signup fails. Username goes through [setUsername] afterwards; matric
+  /// number has no endpoint on the server at all, so it is not sent.
   Future<User> register({
     required String fullName,
-    required String username,
     required String email,
-    String? matricNumber,
     required String password,
   }) async {
     final data = await _client.post('/api/auth/register', body: {
       'fullName': fullName,
-      'username': username,
       'email': email,
-      if (matricNumber != null && matricNumber.isNotEmpty)
-        'matricNumber': matricNumber,
       'password': password,
       'confirmPassword': password,
     });
@@ -36,6 +37,15 @@ class AuthRepository {
     final data = await _client.post('/api/auth/login', body: {
       'email': email,
       'password': password,
+    });
+    return User.fromJson(data['user'] as Map<String, dynamic>);
+  }
+
+  /// Signs in (creating the account the first time) with an ID token from
+  /// Google's sheet on the phone.
+  Future<User> googleSignIn(String idToken) async {
+    final data = await _client.post('/api/auth/google/mobile', body: {
+      'idToken': idToken,
     });
     return User.fromJson(data['user'] as Map<String, dynamic>);
   }
@@ -90,4 +100,38 @@ class AuthRepository {
     // Server bumps tokenVersion, so existing cookies are now invalid.
     await _client.clearCookies();
   }
+
+  /// Upload a new profile photo. The server crops it square and stores it;
+  /// it takes JPEG, PNG or WebP up to 5 MB.
+  Future<User> uploadAvatar(String path) async {
+    final lower = path.toLowerCase();
+    final type = lower.endsWith('.png')
+        ? 'png'
+        : lower.endsWith('.webp')
+            ? 'webp'
+            : 'jpeg';
+    final form = FormData.fromMap({
+      'avatar': await MultipartFile.fromFile(
+        path,
+        filename: 'avatar.$type',
+        contentType: DioMediaType('image', type),
+      ),
+    });
+    final data = await _client.post('/api/auth/profile/avatar', body: form);
+    return User.fromJson(data['user'] as Map<String, dynamic>);
+  }
+
+  Future<User> deleteAvatar() async {
+    final data = await _client.delete('/api/auth/profile/avatar');
+    return User.fromJson(data['user'] as Map<String, dynamic>);
+  }
+
+  /// Close the account. Confirmed with the password, or for Google accounts
+  /// with a fresh Google sign-in, because a session alone should not allow
+  /// something this final from an unlocked phone.
+  Future<void> deleteAccount({String? password, String? googleIdToken}) =>
+      _client.post('/api/auth/delete-account', body: {
+        if (password != null) 'password': password,
+        if (googleIdToken != null) 'googleIdToken': googleIdToken,
+      });
 }

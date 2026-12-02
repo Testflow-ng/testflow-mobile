@@ -71,23 +71,20 @@ class AppTheme {
       appBarTheme: AppBarTheme(
         elevation: 0,
         scrolledUnderElevation: 0,
-        backgroundColor: isDark
-            ? AppColors.backgroundDark
-            : AppColors.backgroundLight,
+        backgroundColor:
+            isDark ? AppColors.backgroundDark : AppColors.backgroundLight,
         surfaceTintColor: Colors.transparent,
         foregroundColor: colorScheme.onSurface,
         centerTitle: false,
         titleSpacing: AppDimens.screenPadding,
         titleTextStyle: textTheme.headlineSmall,
-        systemOverlayStyle: isDark
-            ? SystemUiOverlayStyle.light
-            : SystemUiOverlayStyle.dark,
+        systemOverlayStyle:
+            isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
       ),
 
       // ─── Scaffold ──────────────────────────────────────────────────────────
-      scaffoldBackgroundColor: isDark
-          ? AppColors.backgroundDark
-          : AppColors.backgroundLight,
+      scaffoldBackgroundColor:
+          isDark ? AppColors.backgroundDark : AppColors.backgroundLight,
 
       // ─── Cards ─────────────────────────────────────────────────────────────
       cardTheme: CardThemeData(
@@ -135,7 +132,9 @@ class AppTheme {
           ),
           shape: const StadiumBorder(),
           side: BorderSide(
-            color: isDark ? AppColors.borderStrongDark : AppColors.borderStrongLight,
+            color: isDark
+                ? AppColors.borderStrongDark
+                : AppColors.borderStrongLight,
             width: 1.5,
           ),
           textStyle: textTheme.labelLarge?.copyWith(fontSize: 15),
@@ -211,19 +210,25 @@ class AppTheme {
 
       // ─── Bottom Navigation ─────────────────────────────────────────────────
       bottomNavigationBarTheme: BottomNavigationBarThemeData(
-        backgroundColor: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+        backgroundColor:
+            isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
         selectedItemColor: isDark ? AppColors.primaryDark : AppColors.primary,
-        unselectedItemColor: isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
+        unselectedItemColor:
+            isDark ? AppColors.textMutedDark : AppColors.textMutedLight,
         elevation: 0,
         type: BottomNavigationBarType.fixed,
-        selectedLabelStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-        unselectedLabelStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w400),
+        selectedLabelStyle:
+            const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+        unselectedLabelStyle:
+            const TextStyle(fontSize: 11, fontWeight: FontWeight.w400),
       ),
 
       // ─── NavigationBar (Material 3) ────────────────────────────────────────
       navigationBarTheme: NavigationBarThemeData(
-        backgroundColor: isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
-        indicatorColor: (isDark ? AppColors.primaryDark : AppColors.primary).withOpacity(0.12),
+        backgroundColor:
+            isDark ? AppColors.surfaceDark : AppColors.surfaceLight,
+        indicatorColor: (isDark ? AppColors.primaryDark : AppColors.primary)
+            .withOpacity(0.12),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           return IconThemeData(
             color: states.contains(WidgetState.selected)

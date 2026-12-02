@@ -34,24 +34,38 @@ class AppColors {
   static const Color surfaceStrongLight = Color(0xFFEDF1F5);
   static const Color borderLight = Color(0xFFE2E8F0);
   static const Color borderStrongLight = Color(0xFFCBD5E1);
-  static const Color textPrimaryLight = Color(0xFF0F172A);  // gray-900
+  static const Color textPrimaryLight = Color(0xFF0F172A); // gray-900
   static const Color textSecondaryLight = Color(0xFF334155);
   static const Color textMutedLight = Color(0xFF64748B);
 
   // ─── Dark Surface / Text ───────────────────────────────────────────────────
-  static const Color backgroundDark = Color(0xFF0A0F1E);
-  static const Color surfaceDark = Color(0xFF141B2E);
-  static const Color surfaceStrongDark = Color(0xFF1C2440);
-  static const Color borderDark = Color(0xFF334155);
-  static const Color borderStrongDark = Color(0xFF475569);
-  static const Color textPrimaryDark = Color(0xFFE2E8F0);
-  static const Color textSecondaryDark = Color(0xFFCBD5E1);
-  static const Color textMutedDark = Color(0xFF94A3B8);
+  //
+  // Near-neutral, not navy. The first pass was #0A0F1E — a deeply saturated
+  // blue-black — with surfaces carrying the same blue on top of it. Every card
+  // then read as tinted, the brand blue had nothing to sit against because the
+  // background was already blue, and the whole theme looked like it was lit
+  // from inside a fish tank.
+  //
+  // These carry a trace of blue (about 4% saturation) so the theme is not a
+  // flat grey, and the steps between background, surface and raised surface
+  // are wide enough to read as depth without a border on everything.
+  static const Color backgroundDark = Color(0xFF0F1216);
+  static const Color surfaceDark = Color(0xFF171B21);
+  static const Color surfaceStrongDark = Color(0xFF20252D);
+  static const Color borderDark = Color(0xFF2B313A);
+  static const Color borderStrongDark = Color(0xFF3A424D);
+  static const Color textPrimaryDark = Color(0xFFE8EAED);
+  static const Color textSecondaryDark = Color(0xFFC3C8D0);
+  static const Color textMutedDark = Color(0xFF8B94A1);
 
-  // ─── Dark Primary (lighter for dark mode) ─────────────────────────────────
-  static const Color primaryDark = Color(0xFF60A5FA);
-  static const Color primaryForegroundDark = Color(0xFF0F172A);
-  static const Color secondaryDark = Color(0xFFA78BFA);
+  // ─── Dark Primary ──────────────────────────────────────────────────────────
+  //
+  // #60A5FA was too light and too saturated: a full-width card in it glowed,
+  // which is why the home hero looked like a lightbox. This is a step down in
+  // both, still comfortably over 4.5:1 on [backgroundDark].
+  static const Color primaryDark = Color(0xFF4F8DF7);
+  static const Color primaryForegroundDark = Color(0xFF0B1220);
+  static const Color secondaryDark = Color(0xFF9B8AF0);
 
   // ─── Gray Scale ────────────────────────────────────────────────────────────
   static const Color gray50 = Color(0xFFF8FAFC);

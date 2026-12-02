@@ -1,487 +1,377 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+import '../../core/gamification/xp.dart';
+import '../../core/models/exam.dart';
 import '../../core/models/user.dart';
+import '../../core/offline/offline_providers.dart';
+import '../../core/offline/offline_sync.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/providers/data_providers.dart';
+import '../../core/providers/review_provider.dart';
+import '../../core/providers/streak_provider.dart';
 import '../../core/router/app_router.dart';
+import '../../core/share/share_invite.dart';
 import '../../core/theme/theme.dart';
-import '../../shared/widgets/widgets.dart';
-import '../home/widgets/stats_strip.dart';
+import '../../shared/widgets/app_icon.dart';
+import '../../shared/widgets/one_line_text.dart';
+import '../main/widgets/app_nav_bar.dart';
+import '../subjects/subject_sheet.dart';
+import 'profile_copy.dart';
+import 'profile_sheets.dart';
+import 'widgets/profile_list.dart';
+import 'widgets/profile_top.dart';
+import 'widgets/progress_card.dart';
 
-class ProfileScreen extends ConsumerWidget {
+/// Reads Profile's data and actions from the providers for [ProfileView].
+class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final auth = ref.watch(authProvider);
-    final user = auth.user;
+  ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
+}
 
-    if (user == null) return const _GuestProfile();
+class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+  bool _uploading = false;
+  late final Future<PackageInfo> _info = PackageInfo.fromPlatform();
 
-    final theme = Theme.of(context);
-    final stats = ref.watch(statsProvider);
-    final themeMode = ref.watch(themeModeProvider);
-    final notificationsEnabled = ref.watch(notificationsProvider);
-    final subjectCount = user.pinnedSubjects.length;
-
-    return Scaffold(
-      appBar: AppBar(title: const Text('Profile'), centerTitle: false),
-      body: ListView(
-        padding: const EdgeInsets.all(AppDimens.screenPadding),
-        children: [
-          _ProfileHeader(user: user),
-          const SizedBox(height: AppDimens.space5),
-          stats.maybeWhen(
-            data: (s) => Padding(
-              padding: const EdgeInsets.only(bottom: AppDimens.space5),
-              child: StatsStrip(stats: s),
-            ),
-            orElse: () => const SizedBox.shrink(),
-          ),
-          const _SectionLabel('Account'),
-          AppCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                _Tile(
-                  icon: Icons.person_outline_rounded,
-                  color: theme.colorScheme.primary,
-                  title: 'Edit profile',
-                  subtitle: user.email,
-                  onTap: () => context.push(AppRoutes.editProfile),
-                ),
-                const _TileDivider(),
-                _Tile(
-                  icon: Icons.menu_book_outlined,
-                  color: AppColors.secondary,
-                  title: 'My subjects',
-                  subtitle: subjectCount == 0
-                      ? 'Choose your subject combination'
-                      : '$subjectCount subject${subjectCount == 1 ? '' : 's'} selected',
-                  onTap: () => context.push(AppRoutes.subjectSetup),
-                ),
-                const _TileDivider(),
-                _Tile(
-                  icon: Icons.lock_outline_rounded,
-                  color: AppColors.info,
-                  title: 'Change password',
-                  onTap: () => context.push(AppRoutes.changePassword),
-                ),
-                if (!user.isEmailVerified) ...[
-                  const _TileDivider(),
-                  _Tile(
-                    icon: Icons.mark_email_unread_outlined,
-                    color: AppColors.warning,
-                    title: 'Verify email',
-                    subtitle: 'Required for graded exams',
-                    onTap: () => context.push(AppRoutes.verifyEmail),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          const SizedBox(height: AppDimens.space5),
-          const _SectionLabel('Preferences'),
-          AppCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                _SwitchTile(
-                  icon: Icons.dark_mode_outlined,
-                  color: AppColors.secondary,
-                  title: 'Dark mode',
-                  value: themeMode == ThemeMode.dark,
-                  onChanged: (v) => ref
-                      .read(themeModeProvider.notifier)
-                      .setTheme(v ? ThemeMode.dark : ThemeMode.light),
-                ),
-                const _TileDivider(),
-                _SwitchTile(
-                  icon: Icons.notifications_outlined,
-                  color: AppColors.info,
-                  title: 'Push notifications',
-                  value: notificationsEnabled,
-                  onChanged: (_) =>
-                      ref.read(notificationsProvider.notifier).toggle(),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: AppDimens.space5),
-          const _SectionLabel('About'),
-          AppCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                _Tile(
-                  icon: Icons.privacy_tip_outlined,
-                  color: AppColors.success,
-                  title: 'Privacy policy',
-                  onTap: () => _launchUrl(
-                    'https://ferousco-dev.github.io/testflow-policy/privacy.html',
-                  ),
-                ),
-                const _TileDivider(),
-                _Tile(
-                  icon: Icons.description_outlined,
-                  color: theme.colorScheme.primary,
-                  title: 'Terms of service',
-                  onTap: () => _launchUrl(
-                    'https://ferousco-dev.github.io/testflow-policy/terms.html',
-                  ),
-                ),
-                const _TileDivider(),
-                _Tile(
-                  icon: Icons.support_agent_outlined,
-                  color: AppColors.warning,
-                  title: 'Contact support',
-                  onTap: () => _launchUrl('mailto:feranmioresajo@gmail.com'),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: AppDimens.space5),
-          AppCard(
-            padding: EdgeInsets.zero,
-            child: _Tile(
-              icon: Icons.logout_rounded,
-              color: AppColors.danger,
-              title: 'Sign out',
-              titleColor: AppColors.danger,
-              onTap: () => _confirmSignOut(context, ref),
-            ),
-          ),
-          const SizedBox(height: AppDimens.space5),
-          const _VersionFooter(),
-          const SizedBox(height: AppDimens.space6),
-        ],
-      ),
+  void _say(String text) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(text), behavior: SnackBarBehavior.floating),
     );
   }
 
-  Future<void> _confirmSignOut(BuildContext context, WidgetRef ref) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Sign out?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Sign out'),
-          ),
-        ],
-      ),
+  Future<void> _photo(User user) async {
+    final hasPhoto = user.avatarUrl != null && user.avatarUrl!.isNotEmpty;
+    final choice = await showProfileSheet<PhotoChoice>(
+      context,
+      PhotoSheet(hasPhoto: hasPhoto),
     );
-    if (confirmed == true) {
-      await ref.read(authProvider.notifier).signOut();
-      if (context.mounted) context.go(AppRoutes.welcome);
+    if (choice == null || !mounted) return;
+    final auth = ref.read(authProvider.notifier);
+    try {
+      if (choice == PhotoChoice.remove) {
+        setState(() => _uploading = true);
+        await auth.removeAvatar();
+      } else {
+        // Small and square-ish on the phone already, so the upload stays
+        // well under the server's 5 MB limit.
+        final picked = await ImagePicker().pickImage(
+          source: choice == PhotoChoice.camera
+              ? ImageSource.camera
+              : ImageSource.gallery,
+          maxWidth: 1024,
+          maxHeight: 1024,
+          imageQuality: 85,
+        );
+        if (picked == null || !mounted) return;
+        setState(() => _uploading = true);
+        await auth.uploadAvatar(picked.path);
+      }
+    } catch (_) {
+      if (mounted) _say(ProfileCopy.photoFailed);
+    } finally {
+      if (mounted) setState(() => _uploading = false);
     }
   }
 
-  Future<void> _launchUrl(String url) async {
-    final uri = Uri.parse(url);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
+  Future<void> _open(String url) async {
+    final opened = await launchUrl(
+      Uri.parse(url),
+      mode: LaunchMode.externalApplication,
+    ).catchError((_) => false);
+    if (!opened && mounted) _say(ProfileCopy.linkFailed);
   }
-}
 
-class _ProfileHeader extends StatelessWidget {
-  final User user;
-
-  const _ProfileHeader({required this.user});
-
-  String get _initials {
-    final parts = user.fullName.trim().split(RegExp(r'\s+'));
-    if (parts.length == 1) {
-      return parts.first.isEmpty ? '?' : parts.first[0].toUpperCase();
-    }
-    return (parts.first[0] + parts.last[0]).toUpperCase();
+  Future<void> _reminders(bool want) async {
+    final settled =
+        await ref.read(notificationsProvider.notifier).setEnabled(want);
+    // The phone can refuse, and on iOS a second ask never shows a prompt.
+    if (want && !settled && mounted) _say(ProfileCopy.remindersBlocked);
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final user = ref.watch(authProvider).user;
+    if (user == null) return const SizedBox.shrink();
 
-    return AppCard(
-      padding: const EdgeInsets.all(AppDimens.space5),
-      child: Row(
-        children: [
-          Container(
-            width: 64,
-            height: 64,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: theme.colorScheme.primary.withOpacity(0.12),
-            ),
-            child: Text(
-              _initials,
-              style: theme.textTheme.headlineSmall?.copyWith(
-                color: theme.colorScheme.primary,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-          const SizedBox(width: AppDimens.space4),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  user.fullName,
-                  style: theme.textTheme.headlineSmall,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if (user.username != null) ...[
-                  const SizedBox(height: 2),
-                  Text('@${user.username}', style: theme.textTheme.labelMedium),
-                ],
-                const SizedBox(height: AppDimens.space2),
-                Row(
-                  children: [
-                    _Badge(
-                      icon: user.isEmailVerified
-                          ? Icons.verified_rounded
-                          : Icons.error_outline_rounded,
-                      label: user.isEmailVerified ? 'Verified' : 'Unverified',
-                      color: user.isEmailVerified
-                          ? AppColors.success
-                          : AppColors.warning,
-                    ),
-                    if (user.streakCount > 0) ...[
-                      const SizedBox(width: AppDimens.space2),
-                      _Badge(
-                        icon: Icons.local_fire_department_rounded,
-                        label: '${user.streakCount} day streak',
-                        color: AppColors.warning,
-                      ),
-                    ],
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Badge extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final Color color;
-
-  const _Badge({required this.icon, required this.label, required this.color});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppDimens.space2,
-        vertical: 3,
-      ),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.12),
-        borderRadius: BorderRadius.circular(AppDimens.radiusFull),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 13, color: color),
-          const SizedBox(width: 3),
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              color: color,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SectionLabel extends StatelessWidget {
-  final String label;
-
-  const _SectionLabel(this.label);
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(
-        left: AppDimens.space2,
-        bottom: AppDimens.space3,
-      ),
-      child: Text(label, style: Theme.of(context).textTheme.labelMedium),
-    );
-  }
-}
-
-class _Tile extends StatelessWidget {
-  final IconData icon;
-  final Color color;
-  final String title;
-  final String? subtitle;
-  final Color? titleColor;
-  final VoidCallback onTap;
-
-  const _Tile({
-    required this.icon,
-    required this.color,
-    required this.title,
-    this.subtitle,
-    this.titleColor,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return ListTile(
-      onTap: onTap,
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: AppDimens.space4,
-        vertical: 2,
-      ),
-      leading: Container(
-        width: 38,
-        height: 38,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.12),
-          borderRadius: BorderRadius.circular(AppDimens.radiusMd),
-        ),
-        child: Icon(icon, size: AppDimens.iconMd, color: color),
-      ),
-      title: Text(
-        title,
-        style: theme.textTheme.titleSmall?.copyWith(color: titleColor),
-      ),
-      subtitle: subtitle != null
-          ? Text(subtitle!, style: theme.textTheme.labelMedium)
-          : null,
-      trailing: Icon(
-        Icons.chevron_right_rounded,
-        color: theme.colorScheme.onSurface.withOpacity(0.3),
-      ),
-    );
-  }
-}
-
-class _SwitchTile extends StatelessWidget {
-  final IconData icon;
-  final Color color;
-  final String title;
-  final bool value;
-  final ValueChanged<bool> onChanged;
-
-  const _SwitchTile({
-    required this.icon,
-    required this.color,
-    required this.title,
-    required this.value,
-    required this.onChanged,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return ListTile(
-      contentPadding: const EdgeInsets.symmetric(
-        horizontal: AppDimens.space4,
-        vertical: 2,
-      ),
-      leading: Container(
-        width: 38,
-        height: 38,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: color.withOpacity(0.12),
-          borderRadius: BorderRadius.circular(AppDimens.radiusMd),
-        ),
-        child: Icon(icon, size: AppDimens.iconMd, color: color),
-      ),
-      title: Text(title, style: theme.textTheme.titleSmall),
-      trailing: Switch(value: value, onChanged: onChanged),
-    );
-  }
-}
-
-class _TileDivider extends StatelessWidget {
-  const _TileDivider();
-
-  @override
-  Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Divider(
-      height: 1,
-      indent: AppDimens.space4 + 38 + AppDimens.space4,
-      color: (isDark ? Colors.white : AppColors.gray900).withOpacity(0.06),
-    );
-  }
-}
-
-class _VersionFooter extends StatelessWidget {
-  const _VersionFooter();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final sessions = ref.watch(sessionsProvider).valueOrNull?.value ??
+        const <SessionSummary>[];
+    final xp = Xp.forSessions(sessions);
+    final banks = ref.watch(banksProvider);
+    final sync = ref.watch(offlineSyncProvider);
 
     return FutureBuilder<PackageInfo>(
-      future: PackageInfo.fromPlatform(),
-      builder: (context, snapshot) {
-        final version = snapshot.data?.version ?? '';
-        return Column(
-          children: [
-            const AppLogo(size: 22, withWordmark: false),
-            const SizedBox(height: AppDimens.space2),
-            Text(
-              version.isEmpty
-                  ? 'TestFlow by Eddyrus Media'
-                  : 'TestFlow v$version  •  By Eddyrus Media',
-              textAlign: TextAlign.center,
-              style: theme.textTheme.labelSmall,
-            ),
-          ],
-        );
-      },
+      future: _info,
+      builder: (context, info) => ProfileView(
+        user: user,
+        uploading: _uploading,
+        level: Xp.levelFor(xp),
+        levelProgress: Xp.progressWithin(xp),
+        xpToNext: Xp.xpUntilNextLevel(xp),
+        streak: ref.watch(streakProvider),
+        downloads: banks.banks.length,
+        downloadsSize: banks.totalSizeLabel,
+        waitingToUpload: sync.hasPending ? sync.pending : 0,
+        reminders: ref.watch(notificationsProvider),
+        version: info.data?.version,
+        onPhoto: () => _photo(user),
+        onName: () =>
+            showProfileSheet<bool>(context, NameSheet(current: user.fullName)),
+        onShare: () => shareInvite(context, user),
+        onProgress: () => context.push(AppRoutes.achievements),
+        onSubjects: () => showSubjectSheet(context),
+        onDownloads: () => context.push(AppRoutes.offline),
+        onReminders: _reminders,
+        onPassword: () =>
+            showProfileSheet<bool>(context, const PasswordSheet()),
+        onLink: _open,
+        onInvite: () => shareInvite(context, user),
+        onRate: () => ref.read(reviewProvider.notifier).openStoreListing(),
+        onSignOut: () => showProfileSheet<bool>(context, const SignOutSheet()),
+        onDelete: () =>
+            showProfileSheet<bool>(context, const DeleteAccountSheet()),
+      ),
     );
   }
 }
 
-class _GuestProfile extends ConsumerWidget {
-  const _GuestProfile();
+/// What Profile looks like, from plain data. Holds no app state.
+class ProfileView extends StatelessWidget {
+  const ProfileView({
+    super.key,
+    required this.user,
+    required this.uploading,
+    required this.level,
+    required this.levelProgress,
+    required this.xpToNext,
+    required this.streak,
+    required this.downloads,
+    required this.downloadsSize,
+    required this.waitingToUpload,
+    required this.reminders,
+    required this.version,
+    required this.onPhoto,
+    required this.onName,
+    required this.onShare,
+    required this.onProgress,
+    required this.onSubjects,
+    required this.onDownloads,
+    required this.onReminders,
+    required this.onPassword,
+    required this.onLink,
+    required this.onInvite,
+    required this.onRate,
+    required this.onSignOut,
+    required this.onDelete,
+  });
+
+  final User user;
+  final bool uploading;
+  final int level;
+  final double levelProgress;
+  final int xpToNext;
+  final int streak;
+  final int downloads;
+  final String downloadsSize;
+  final int waitingToUpload;
+  final bool reminders;
+  final String? version;
+  final VoidCallback onPhoto;
+  final VoidCallback onName;
+  final VoidCallback onShare;
+  final VoidCallback onProgress;
+  final VoidCallback onSubjects;
+  final VoidCallback onDownloads;
+  final ValueChanged<bool> onReminders;
+  final VoidCallback onPassword;
+
+  /// Opens a support or legal link in the browser or mail app.
+  final ValueChanged<String> onLink;
+  final VoidCallback onInvite;
+  final VoidCallback onRate;
+  final VoidCallback onSignOut;
+  final VoidCallback onDelete;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Profile'), centerTitle: false),
-      body: EmptyView(
-        icon: Icons.person_outline_rounded,
-        title: 'You are browsing as a guest',
-        message: 'Create an account to save your progress and take exams.',
-        action: AppButton(
-          label: 'Create Account',
-          onPressed: () async {
-            await ref.read(authProvider.notifier).signOut();
-            if (context.mounted) context.go(AppRoutes.register);
-          },
+  Widget build(BuildContext context) {
+    final subjects = user.pinnedSubjects.length;
+    final v = version;
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark.copyWith(
+        statusBarColor: Colors.transparent,
+        statusBarBrightness: Brightness.light,
+      ),
+      child: Scaffold(
+        backgroundColor: Pastels.page,
+        body: SafeArea(
+          bottom: false,
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              24,
+              20,
+              24 + AppNavBar.reservedFor(context),
+            ),
+            children: [
+              ProfileTop(
+                fullName: user.fullName,
+                username: user.username,
+                avatarUrl: user.avatarUrl,
+                busy: uploading,
+                onPhoto: onPhoto,
+                onName: onName,
+                onShare: onShare,
+              ),
+              const SizedBox(height: 26),
+              ProgressCard(
+                level: level,
+                progress: levelProgress,
+                xpToNext: xpToNext,
+                streak: streak,
+                onTap: onProgress,
+              ),
+              const SizedBox(height: 16),
+              ProfileList(
+                rows: [
+                  ProfileRow(
+                    icon: HugeIcons.strokeRoundedBook02,
+                    pastel: Pastels.lavender,
+                    label: ProfileCopy.mySubjects,
+                    line: subjects == 0
+                        ? ProfileCopy.pickSubjects
+                        : ProfileCopy.subjectCount(subjects),
+                    onTap: onSubjects,
+                  ),
+                  ProfileRow(
+                    icon: HugeIcons.strokeRoundedDownload04,
+                    pastel: Pastels.mint,
+                    label: ProfileCopy.downloads,
+                    line: downloads == 0
+                        ? ProfileCopy.downloadsEmpty
+                        : ProfileCopy.downloadsLine(downloads, downloadsSize),
+                    badge: waitingToUpload,
+                    onTap: onDownloads,
+                  ),
+                  ProfileRow(
+                    icon: HugeIcons.strokeRoundedNotification03,
+                    pastel: Pastels.butter,
+                    label: ProfileCopy.reminders,
+                    line: ProfileCopy.remindersLine,
+                    switchValue: reminders,
+                    onSwitch: onReminders,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              ProfileList(
+                rows: [
+                  ProfileRow(
+                    icon: HugeIcons.strokeRoundedLockPassword,
+                    pastel: Pastels.sky,
+                    label: ProfileCopy.changePassword,
+                    onTap: onPassword,
+                  ),
+                  ProfileRow(
+                    icon: HugeIcons.strokeRoundedUserAdd01,
+                    pastel: Pastels.mint,
+                    label: ProfileCopy.invite,
+                    onTap: onInvite,
+                  ),
+                  ProfileRow(
+                    icon: HugeIcons.strokeRoundedStar,
+                    pastel: Pastels.butter,
+                    label: ProfileCopy.rate,
+                    onTap: onRate,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              ProfileList(
+                rows: [
+                  ProfileRow(
+                    icon: HugeIcons.strokeRoundedHelpCircle,
+                    pastel: Pastels.lavender,
+                    label: ProfileCopy.support,
+                    line: ProfileCopy.supportLine,
+                    onTap: () => onLink(AppLinks.supportEmail),
+                  ),
+                  ProfileRow(
+                    icon: HugeIcons.strokeRoundedShield01,
+                    pastel: Pastels.mint,
+                    label: ProfileCopy.privacy,
+                    onTap: () => onLink(AppLinks.privacy),
+                  ),
+                  ProfileRow(
+                    icon: HugeIcons.strokeRoundedFile01,
+                    pastel: Pastels.sky,
+                    label: ProfileCopy.terms,
+                    onTap: () => onLink(AppLinks.terms),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              SizedBox(
+                height: 56,
+                child: OutlinedButton.icon(
+                  onPressed: onSignOut,
+                  icon: const AppIcon(
+                    HugeIcons.strokeRoundedLogout01,
+                    size: 19,
+                    color: Pastels.ink,
+                  ),
+                  label: Text(
+                    ProfileCopy.signOut,
+                    style: AppTypography.brand(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: Pastels.ink,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    shape: const StadiumBorder(),
+                    side: const BorderSide(color: Color(0xFFDCE3EE)),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Center(
+                child: TextButton(
+                  onPressed: onDelete,
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.danger,
+                    shape: const StadiumBorder(),
+                    minimumSize: const Size(0, 48),
+                  ),
+                  child: Text(
+                    ProfileCopy.deleteAccount,
+                    style: AppTypography.brand(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: AppColors.danger,
+                    ),
+                  ),
+                ),
+              ),
+              if (v != null && v.isNotEmpty)
+                OneLineText(
+                  ProfileCopy.version(v),
+                  alignment: Alignment.center,
+                  style: AppTypography.brand(
+                    fontSize: 12,
+                    color: Pastels.muted,
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

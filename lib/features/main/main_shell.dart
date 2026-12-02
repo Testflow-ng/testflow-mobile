@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/router/app_router.dart';
+import '../../core/router/tab_transition.dart';
+import '../../core/theme/theme.dart';
+import '../../shared/widgets/app_icon.dart';
 import 'widgets/app_nav_bar.dart';
 
 class MainShell extends StatelessWidget {
@@ -9,26 +12,10 @@ class MainShell extends StatelessWidget {
   const MainShell({super.key, required this.child});
 
   static const _destinations = [
-    AppNavDestination(
-      icon: Icons.home_outlined,
-      activeIcon: Icons.home_rounded,
-      label: 'Home',
-    ),
-    AppNavDestination(
-      icon: Icons.edit_note_outlined,
-      activeIcon: Icons.edit_note_rounded,
-      label: 'Practice',
-    ),
-    AppNavDestination(
-      icon: Icons.history_rounded,
-      activeIcon: Icons.history_rounded,
-      label: 'History',
-    ),
-    AppNavDestination(
-      icon: Icons.person_outline_rounded,
-      activeIcon: Icons.person_rounded,
-      label: 'Profile',
-    ),
+    AppNavDestination(icon: HugeIcons.strokeRoundedHome01, label: 'Home'),
+    AppNavDestination(icon: HugeIcons.strokeRoundedNoteEdit, label: 'Practice'),
+    AppNavDestination(icon: HugeIcons.strokeRoundedClock01, label: 'History'),
+    AppNavDestination(icon: HugeIcons.strokeRoundedUser, label: 'Profile'),
   ];
 
   static const _routes = [
@@ -50,11 +37,19 @@ class MainShell extends StatelessWidget {
     final location = GoRouterState.of(context).matchedLocation;
 
     return Scaffold(
+      // The body runs behind the bar, so the pill floats over the content
+      // rather than sitting on an opaque ledge at the bottom of the screen.
+      extendBody: true,
       body: child,
       bottomNavigationBar: AppNavBar(
         destinations: _destinations,
         currentIndex: _locationToIndex(location),
-        onSelected: (index) => context.go(_routes[index]),
+        onSelected: (index) {
+          // Tell the router which way to travel before navigating: the bar is
+          // the only place that knows both the old index and the new one.
+          TabTransition.movingTo(index, _locationToIndex(location));
+          context.go(_routes[index]);
+        },
       ),
     );
   }

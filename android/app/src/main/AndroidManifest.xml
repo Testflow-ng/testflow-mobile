@@ -1,5 +1,21 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Notifications. POST_NOTIFICATIONS is runtime-requested on Android 13+,
+         and RECEIVE_BOOT_COMPLETED is what makes the schedule survive a
+         restart - without the boot receiver below, every reminder silently
+         disappears the first time the phone is switched off and on.
+
+         Deliberately NOT declared: SCHEDULE_EXACT_ALARM and USE_EXACT_ALARM.
+         USE_EXACT_ALARM is a restricted permission on Google Play, granted
+         only to apps whose core purpose is an alarm clock, calendar or timer;
+         a study-reminder app declaring it invites a policy rejection. It is
+         also unnecessary here - the reminders are scheduled with
+         inexactAllowWhileIdle (see NotificationService), because being twenty
+         minutes late to say "go and read" costs nothing. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.VIBRATE" />
     <application
         android:label="TestFlow"
         android:name="${applicationName}"
@@ -31,6 +47,20 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+
+        <receiver
+            android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+        <receiver
+            android:exported="false"
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

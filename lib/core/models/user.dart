@@ -12,6 +12,9 @@ class User {
   final bool showOnLeaderboard;
   final bool isEmailVerified;
 
+  /// Uploaded photo or Google picture; null when the student has neither.
+  final String? avatarUrl;
+
   const User({
     required this.id,
     required this.fullName,
@@ -25,6 +28,7 @@ class User {
     required this.pinnedSubjects,
     required this.showOnLeaderboard,
     required this.isEmailVerified,
+    this.avatarUrl,
   });
 
   factory User.fromJson(Map<String, dynamic> json) {
@@ -43,6 +47,7 @@ class User {
           .toList(),
       showOnLeaderboard: json['showOnLeaderboard'] as bool? ?? true,
       isEmailVerified: json['isEmailVerified'] as bool? ?? false,
+      avatarUrl: json['avatarUrl'] as String?,
     );
   }
 
@@ -59,7 +64,38 @@ class User {
         'pinnedSubjects': pinnedSubjects,
         'showOnLeaderboard': showOnLeaderboard,
         'isEmailVerified': isEmailVerified,
+        'avatarUrl': avatarUrl,
       };
+
+  User copyWith({
+    String? fullName,
+    String? username,
+    String? email,
+    String? matricNumber,
+    String? level,
+    String? department,
+    int? streakCount,
+    List<String>? pinnedSubjects,
+    bool? showOnLeaderboard,
+    bool? isEmailVerified,
+    String? avatarUrl,
+  }) {
+    return User(
+      id: id,
+      fullName: fullName ?? this.fullName,
+      username: username ?? this.username,
+      email: email ?? this.email,
+      matricNumber: matricNumber ?? this.matricNumber,
+      role: role,
+      level: level ?? this.level,
+      department: department ?? this.department,
+      streakCount: streakCount ?? this.streakCount,
+      pinnedSubjects: pinnedSubjects ?? this.pinnedSubjects,
+      showOnLeaderboard: showOnLeaderboard ?? this.showOnLeaderboard,
+      isEmailVerified: isEmailVerified ?? this.isEmailVerified,
+      avatarUrl: avatarUrl ?? this.avatarUrl,
+    );
+  }
 
   String get firstName => fullName.trim().split(RegExp(r'\s+')).first;
 }

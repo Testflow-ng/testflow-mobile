@@ -5,15 +5,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../core/api/api_exception.dart';
 import '../../core/models/exam.dart';
-import '../../core/providers/api_providers.dart';
+import '../../core/offline/offline_providers.dart';
+import '../../core/offline/offline_sync.dart';
+import '../../core/providers/app_providers.dart';
+import '../../core/providers/streak_provider.dart';
 import '../../core/providers/data_providers.dart';
 import '../../core/router/app_router.dart';
 import '../../core/theme/theme.dart';
-import '../../shared/widgets/widgets.dart';
+import '../../shared/widgets/app_icon.dart';
+import '../../shared/widgets/cloud_mascot.dart';
+import '../../shared/widgets/skeleton.dart';
+import '../history/widgets/history_parts.dart';
+import 'exam_copy.dart';
 import 'widgets/calculator_sheet.dart';
-import 'widgets/exam_timer.dart';
-import 'widgets/option_tile.dart';
-import 'widgets/question_palette.dart';
+import 'widgets/exam_parts.dart';
+import 'widgets/exam_sheets.dart';
 
 class ExamScreen extends ConsumerStatefulWidget {
   final String sessionId;
@@ -37,6 +43,9 @@ class _ExamScreenState extends ConsumerState<ExamScreen>
   Timer? _ticker;
   bool _isLoading = true;
   bool _isSubmitting = false;
+  bool _timeUp = false;
+  bool _showStrike = false;
+  Timer? _strikeTimer;
   String? _loadError;
 
   @override
@@ -50,6 +59,7 @@ class _ExamScreenState extends ConsumerState<ExamScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
+    _strikeTimer?.cancel();
     super.dispose();
   }
 
@@ -67,7 +77,7 @@ class _ExamScreenState extends ConsumerState<ExamScreen>
     });
     try {
       final session =
-          await ref.read(examRepositoryProvider).getSession(widget.sessionId);
+          await ref.read(examEngineProvider).getSession(widget.sessionId);
       if (!mounted) return;
       if (!session.isInProgress) {
         context.pushReplacement(AppRoutes.examResult(session.id));
@@ -111,21 +121,18 @@ class _ExamScreenState extends ConsumerState<ExamScreen>
   Future<void> _handleFocusLost() async {
     try {
       final result =
-          await ref.read(examRepositoryProvider).recordStrike(widget.sessionId);
+          await ref.read(examEngineProvider).recordStrike(widget.sessionId);
       if (!mounted) return;
       _strikes = result.strikes;
       if (result.status == 'submitted') {
         _goToResult();
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Leaving the app during an exam counts as a strike '
-              '($_strikes of 3). Three strikes auto-submits.',
-            ),
-            backgroundColor: AppColors.danger,
-          ),
-        );
+        // A coral banner for a few seconds, then it gets out of the way.
+        setState(() => _showStrike = true);
+        _strikeTimer?.cancel();
+        _strikeTimer = Timer(const Duration(seconds: 5), () {
+          if (mounted) setState(() => _showStrike = false);
+        });
       }
     } catch (_) {
       // Strike recording is best-effort; the server enforces the rule.
@@ -140,7 +147,7 @@ class _ExamScreenState extends ConsumerState<ExamScreen>
           question.copyWith(selectedOption: optionIndex);
     });
     try {
-      await ref.read(examRepositoryProvider).saveAnswer(
+      await ref.read(examEngineProvider).saveAnswer(
             widget.sessionId,
             questionIndex: _currentIndex,
             selectedOption: optionIndex,
@@ -155,7 +162,10 @@ class _ExamScreenState extends ConsumerState<ExamScreen>
         _questions[_currentIndex] = question;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not save answer. Check your connection.')),
+        const SnackBar(
+          content: Text(ExamCopy.saveFailed),
+          behavior: SnackBarBehavior.floating,
+        ),
       );
     }
   }
@@ -167,7 +177,7 @@ class _ExamScreenState extends ConsumerState<ExamScreen>
       _questions[_currentIndex] = question.copyWith(selectedOption: null);
     });
     try {
-      await ref.read(examRepositoryProvider).saveAnswer(
+      await ref.read(examEngineProvider).saveAnswer(
             widget.sessionId,
             questionIndex: _currentIndex,
             clearSelection: true,
@@ -185,28 +195,7 @@ class _ExamScreenState extends ConsumerState<ExamScreen>
     });
   }
 
-  void _showRules() {
-    showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Exam rules'),
-        content: const Text(
-          '1. The timer keeps running even if you leave the app.\n\n'
-          '2. Leaving the app during the exam counts as a strike. '
-          'Three strikes and the exam submits itself.\n\n'
-          '3. When time runs out, your answers are submitted automatically.\n\n'
-          '4. Every answer saves instantly, so nothing is lost if your '
-          'connection drops.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Got it'),
-          ),
-        ],
-      ),
-    );
-  }
+  void _showRules() => showExamSheet<void>(context, const RulesSheet());
 
   Future<void> _toggleMarked() async {
     final question = _questions[_currentIndex];
@@ -215,7 +204,7 @@ class _ExamScreenState extends ConsumerState<ExamScreen>
       _questions[_currentIndex] = question.copyWith(markedForReview: next);
     });
     try {
-      await ref.read(examRepositoryProvider).saveAnswer(
+      await ref.read(examEngineProvider).saveAnswer(
             widget.sessionId,
             questionIndex: _currentIndex,
             markedForReview: next,
@@ -228,41 +217,37 @@ class _ExamScreenState extends ConsumerState<ExamScreen>
   }
 
   Future<void> _confirmSubmit() async {
-    final unanswered =
-        _questions.where((q) => q.selectedOption == null).length;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Submit exam?'),
-        content: Text(
-          unanswered == 0
-              ? 'You answered all ${_questions.length} questions.'
-              : 'You have $unanswered unanswered '
-                  'question${unanswered == 1 ? '' : 's'}. '
-                  'Unanswered questions score zero.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Keep going'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Submit'),
-          ),
-        ],
+    if (_isSubmitting) return;
+    final choice = await showExamSheet<SubmitChoice>(
+      context,
+      SubmitSheet(
+        answered: _questions.where((q) => q.selectedOption != null).length,
+        skipped: _questions.where((q) => q.selectedOption == null).length,
+        marked: _questions.where((q) => q.markedForReview).length,
+        secondsLeft: _secondsLeft,
       ),
     );
-    if (confirmed == true) _submit();
+    if (!mounted) return;
+    switch (choice) {
+      case SubmitChoice.submit:
+        _submit();
+      case SubmitChoice.goToSkipped:
+        _goTo(_firstUnanswered(_questions));
+      case null:
+        break;
+    }
   }
 
   Future<void> _submit({bool auto = false}) async {
     if (_isSubmitting) return;
-    setState(() => _isSubmitting = true);
+    setState(() {
+      _isSubmitting = true;
+      _timeUp = auto;
+    });
     _ticker?.cancel();
 
     try {
-      await ref.read(examRepositoryProvider).submit(widget.sessionId);
+      await ref.read(examEngineProvider).submit(widget.sessionId);
       if (!mounted) return;
       _goToResult();
     } on ApiException catch (e) {
@@ -270,7 +255,10 @@ class _ExamScreenState extends ConsumerState<ExamScreen>
       setState(() => _isSubmitting = false);
       if (!auto) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.message)),
+          SnackBar(
+            content: Text(e.message),
+            behavior: SnackBarBehavior.floating,
+          ),
         );
       } else {
         _goToResult();
@@ -279,8 +267,24 @@ class _ExamScreenState extends ConsumerState<ExamScreen>
   }
 
   void _goToResult() {
-    ref.invalidate(sessionsProvider);
-    ref.invalidate(statsProvider);
+    // Refresh rather than invalidate: invalidating drops the cached list and
+    // sends the History tab back to a skeleton, when the honest thing is to
+    // keep showing what is there and slot the new attempt in behind.
+    ref.read(sessionsProvider.notifier).refresh();
+    ref.read(statsProvider.notifier).refresh();
+    // Today's goal is done, so tonight's reminders are cancelled. Nagging
+    // someone who already sat a paper is how an app gets muted.
+    ref.read(notificationsProvider.notifier).markPracticedToday();
+    // The streak is counted on the device so it survives a dead connection.
+    ref.read(streakProvider.notifier).recordPracticeToday();
+    // An offline paper is now sitting in the outbox. Count it, and try to send
+    // it straight away in case the connection is fine and it was the server
+    // that was unreachable.
+    if (ref.read(examEngineProvider).isLocal(widget.sessionId)) {
+      ref.read(offlineSyncProvider.notifier)
+        ..refreshPending()
+        ..flush();
+    }
     context.pushReplacement(AppRoutes.examResult(widget.sessionId));
   }
 
@@ -289,256 +293,293 @@ class _ExamScreenState extends ConsumerState<ExamScreen>
     setState(() => _currentIndex = index);
   }
 
-  void _showPalette() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius:
-            BorderRadius.vertical(top: Radius.circular(AppDimens.radiusLg)),
-      ),
-      builder: (context) => QuestionPalette(
+  Future<void> _showPalette() async {
+    final picked = await showExamSheet<int>(
+      context,
+      PaletteSheet(
         questions: _questions,
         currentIndex: _currentIndex,
-        onSelect: _goTo,
+        onSubmit: _confirmSubmit,
       ),
     );
+    if (picked != null && mounted) _goTo(picked);
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    if (_isLoading) {
-      return const Scaffold(
-        body: Center(child: CircularProgressIndicator(strokeWidth: 2.5)),
-      );
+    if (_isLoading || _loadError != null) {
+      return ExamLoadView(failed: _loadError != null, onRetry: _load);
     }
-    if (_loadError != null) {
-      return Scaffold(
-        appBar: AppBar(),
-        body: ErrorView(message: _loadError!, onRetry: _load),
-      );
-    }
-
-    final question = _questions[_currentIndex];
-    final answered = _questions.where((q) => q.selectedOption != null).length;
-    final isLast = _currentIndex == _questions.length - 1;
-
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _confirmSubmit();
       },
-      child: Scaffold(
-        appBar: AppBar(
-          automaticallyImplyLeading: false,
-          title: Text(_session?.subjectCode ?? ''),
-          centerTitle: false,
-          actions: [
-            IconButton(
-              onPressed: _showRules,
-              tooltip: 'Exam rules',
-              icon: const Icon(Icons.info_outline_rounded,
-                  size: AppDimens.iconMd),
-            ),
-            ExamTimer(secondsLeft: _secondsLeft),
-            const SizedBox(width: AppDimens.screenPadding),
-          ],
-        ),
-        body: SafeArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDimens.screenPadding,
-                ),
-                child: Row(
+      child: ExamView(
+        subjectCode: _session?.subjectCode ?? '',
+        questions: _questions,
+        currentIndex: _currentIndex,
+        secondsLeft: _secondsLeft,
+        textScale: _textScales[_textScaleIndex],
+        busy: _isSubmitting,
+        timeUp: _timeUp,
+        strikes: _showStrike ? _strikes : 0,
+        onSelect: _selectOption,
+        onClear: _clearAnswer,
+        onPrevious: () => _goTo(_currentIndex - 1),
+        onNext: () => _goTo(_currentIndex + 1),
+        onMark: _toggleMarked,
+        onPalette: _showPalette,
+        onCalculator: () => showCalculatorSheet(context),
+        onTextSize: _cycleTextSize,
+        onRules: _showRules,
+        onSubmit: _confirmSubmit,
+      ),
+    );
+  }
+}
+
+/// The first load: skeletons, or a retry if it failed.
+class ExamLoadView extends StatelessWidget {
+  const ExamLoadView({super.key, required this.failed, required this.onRetry});
+
+  final bool failed;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Pastels.page,
+      body: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+          child: failed
+              ? Column(
                   children: [
-                    Text(
-                      'Question ${_currentIndex + 1} of ${_questions.length}',
-                      style: theme.textTheme.labelMedium,
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: RoundTool(
+                        icon: HugeIcons.strokeRoundedCancel01,
+                        label: ExamCopy.close,
+                        size: 44,
+                        onTap: () => Navigator.of(context).maybePop(),
+                      ),
                     ),
-                    const Spacer(),
-                    Text(
-                      '$answered answered',
-                      style: theme.textTheme.labelMedium,
+                    HistoryMessage(
+                      pose: CloudPose.sad,
+                      text: ExamCopy.loadFailed,
+                      line: ExamCopy.checkConnection,
+                      button: ExamCopy.retry,
+                      onTap: onRetry,
                     ),
                   ],
-                ),
-              ),
-              const SizedBox(height: AppDimens.space2),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDimens.screenPadding,
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(AppDimens.radiusFull),
-                  child: LinearProgressIndicator(
-                    value: (_currentIndex + 1) / _questions.length,
-                    minHeight: 4,
-                    backgroundColor:
-                        theme.colorScheme.onSurface.withOpacity(0.08),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: MediaQuery(
-                  data: MediaQuery.of(context).copyWith(
-                    textScaler:
-                        TextScaler.linear(_textScales[_textScaleIndex]),
-                  ),
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(AppDimens.screenPadding),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text(question.stem, style: theme.textTheme.titleLarge),
-                        const SizedBox(height: AppDimens.space5),
-                        for (var i = 0; i < question.options.length; i++) ...[
-                          OptionTile(
-                            index: i,
-                            text: question.options[i],
-                            isSelected: question.selectedOption == i,
-                            onTap: () => _selectOption(i),
-                          ),
-                          const SizedBox(height: AppDimens.space3),
+                )
+              : const SkeletonShimmer(
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Skeleton(height: 44, circle: true),
+                          SizedBox(width: 12),
+                          Expanded(child: Skeleton(height: 36, radius: 12)),
+                          SizedBox(width: 12),
+                          Skeleton(width: 96, height: 44, radius: 22),
                         ],
-                        if (question.selectedOption != null)
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: TextButton.icon(
-                              onPressed: _clearAnswer,
-                              icon: const Icon(Icons.undo_rounded,
-                                  size: AppDimens.iconSm),
-                              label: const Text('Clear answer'),
-                              style: TextButton.styleFrom(
-                                foregroundColor: theme.colorScheme.onSurface
-                                    .withOpacity(0.5),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
+                      ),
+                      SizedBox(height: 16),
+                      Skeleton(height: 8, radius: 4),
+                      SizedBox(height: 18),
+                      Skeleton(height: 150, radius: 28),
+                      SizedBox(height: 16),
+                      Skeleton(height: 64, radius: 24),
+                      SizedBox(height: 10),
+                      Skeleton(height: 64, radius: 24),
+                      SizedBox(height: 10),
+                      Skeleton(height: 64, radius: 24),
+                      SizedBox(height: 10),
+                      Skeleton(height: 64, radius: 24),
+                    ],
                   ),
                 ),
-              ),
-              _BottomBar(
-                isMarked: question.markedForReview,
-                canGoBack: _currentIndex > 0,
-                isLast: isLast,
-                isSubmitting: _isSubmitting,
-                onPrevious: () => _goTo(_currentIndex - 1),
-                onNext: () => _goTo(_currentIndex + 1),
-                onMark: _toggleMarked,
-                onPalette: _showPalette,
-                onCalculator: () => showCalculatorSheet(context),
-                onTextSize: _cycleTextSize,
-                onSubmit: _confirmSubmit,
-              ),
-            ],
-          ),
         ),
       ),
     );
   }
 }
 
-class _BottomBar extends StatelessWidget {
-  final bool isMarked;
-  final bool canGoBack;
-  final bool isLast;
-  final bool isSubmitting;
-  final VoidCallback onPrevious;
-  final VoidCallback onNext;
-  final VoidCallback onMark;
-  final VoidCallback onPalette;
-  final VoidCallback onCalculator;
-  final VoidCallback onTextSize;
-  final VoidCallback onSubmit;
-
-  const _BottomBar({
-    required this.isMarked,
-    required this.canGoBack,
-    required this.isLast,
-    required this.isSubmitting,
+/// What the exam looks like, from plain data. Holds no app state.
+class ExamView extends StatelessWidget {
+  const ExamView({
+    super.key,
+    required this.subjectCode,
+    required this.questions,
+    required this.currentIndex,
+    required this.secondsLeft,
+    required this.textScale,
+    required this.busy,
+    required this.timeUp,
+    required this.strikes,
+    required this.onSelect,
+    required this.onClear,
     required this.onPrevious,
     required this.onNext,
     required this.onMark,
     required this.onPalette,
     required this.onCalculator,
     required this.onTextSize,
+    required this.onRules,
     required this.onSubmit,
   });
 
+  final String subjectCode;
+  final List<ExamQuestion> questions;
+  final int currentIndex;
+  final int secondsLeft;
+  final double textScale;
+  final bool busy;
+
+  /// True while an exam that ran out of time is being sent.
+  final bool timeUp;
+
+  /// Strikes so far, when the banner should show; 0 hides it.
+  final int strikes;
+  final ValueChanged<int> onSelect;
+  final VoidCallback onClear;
+  final VoidCallback onPrevious;
+  final VoidCallback onNext;
+  final VoidCallback onMark;
+  final VoidCallback onPalette;
+  final VoidCallback onCalculator;
+  final VoidCallback onTextSize;
+  final VoidCallback onRules;
+  final VoidCallback onSubmit;
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final isDark = theme.brightness == Brightness.dark;
-    final mutedIcon = theme.colorScheme.onSurface.withOpacity(0.5);
+    final q = questions[currentIndex];
+    final answered = questions.where((x) => x.selectedOption != null).length;
+    final isLast = currentIndex == questions.length - 1;
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(
-        AppDimens.space3,
-        AppDimens.space3,
-        AppDimens.space3,
-        AppDimens.space3,
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark.copyWith(
+        statusBarColor: Colors.transparent,
+        statusBarBrightness: Brightness.light,
       ),
-      decoration: BoxDecoration(
-        border: Border(
-          top: BorderSide(
-            color: isDark ? AppColors.borderDark : AppColors.borderLight,
-          ),
+      child: Scaffold(
+        backgroundColor: Pastels.page,
+        body: Stack(
+          children: [
+            SafeArea(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+                    child: ExamTopBar(
+                      subjectCode: subjectCode,
+                      number: currentIndex + 1,
+                      total: questions.length,
+                      secondsLeft: secondsLeft,
+                      onClose: onSubmit,
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                    child: AnsweredBar(
+                      answered: answered,
+                      total: questions.length,
+                    ),
+                  ),
+                  Expanded(
+                    child: MediaQuery(
+                      data: MediaQuery.of(context).copyWith(
+                        textScaler: TextScaler.linear(textScale),
+                      ),
+                      child: ListView(
+                        key: PageStorageKey('q$currentIndex'),
+                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+                        children: [
+                          QuestionCard(number: currentIndex + 1, stem: q.stem),
+                          const SizedBox(height: 16),
+                          for (var i = 0; i < q.options.length; i++) ...[
+                            OptionCard(
+                              index: i,
+                              text: q.options[i],
+                              selected: q.selectedOption == i,
+                              onTap: () => onSelect(i),
+                            ),
+                            const SizedBox(height: 10),
+                          ],
+                          if (q.selectedOption != null)
+                            Center(
+                              child: TextButton(
+                                onPressed: onClear,
+                                style: TextButton.styleFrom(
+                                  shape: const StadiumBorder(),
+                                ),
+                                child: Text(
+                                  ExamCopy.clearAnswer,
+                                  style: AppTypography.brand(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: Pastels.muted,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                    decoration: const BoxDecoration(
+                      color: Colors.white,
+                      borderRadius:
+                          BorderRadius.vertical(top: Radius.circular(28)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Color(0x0F061633),
+                          blurRadius: 20,
+                          offset: Offset(0, -4),
+                        ),
+                      ],
+                    ),
+                    child: Column(
+                      children: [
+                        ToolsRow(
+                          marked: q.markedForReview,
+                          onMark: onMark,
+                          onPalette: onPalette,
+                          onCalculator: onCalculator,
+                          onTextSize: onTextSize,
+                          onRules: onRules,
+                        ),
+                        const SizedBox(height: 12),
+                        ExamBottomBar(
+                          canGoBack: currentIndex > 0,
+                          isLast: isLast,
+                          busy: busy,
+                          onPrevious: onPrevious,
+                          onNext: onNext,
+                          onSubmit: onSubmit,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (strikes > 0)
+              Positioned(
+                left: 16,
+                right: 16,
+                top: MediaQuery.paddingOf(context).top + 8,
+                child: StrikeBanner(strikes: strikes),
+              ),
+            if (timeUp) const Positioned.fill(child: TimeUpCover()),
+          ],
         ),
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            onPressed: onMark,
-            tooltip: 'Mark for review',
-            icon: Icon(
-              isMarked
-                  ? Icons.bookmark_rounded
-                  : Icons.bookmark_outline_rounded,
-              color: isMarked ? AppColors.warning : mutedIcon,
-            ),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            onPressed: onPalette,
-            tooltip: 'All questions',
-            icon: Icon(Icons.grid_view_rounded, color: mutedIcon),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            onPressed: onCalculator,
-            tooltip: 'Calculator',
-            icon: Icon(Icons.calculate_outlined, color: mutedIcon),
-          ),
-          IconButton(
-            visualDensity: VisualDensity.compact,
-            onPressed: onTextSize,
-            tooltip: 'Text size',
-            icon: Icon(Icons.text_fields_rounded, color: mutedIcon),
-          ),
-          const Spacer(),
-          if (canGoBack)
-            IconButton(
-              onPressed: onPrevious,
-              tooltip: 'Previous question',
-              icon: Icon(Icons.chevron_left_rounded,
-                  size: AppDimens.iconLg, color: mutedIcon),
-            ),
-          const SizedBox(width: AppDimens.space1),
-          AppButton(
-            label: isLast ? 'Submit' : 'Next',
-            height: AppDimens.buttonMd,
-            isLoading: isSubmitting,
-            onPressed: isLast ? onSubmit : onNext,
-          ),
-        ],
       ),
     );
   }

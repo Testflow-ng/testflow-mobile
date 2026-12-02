@@ -6,10 +6,15 @@ import '../utils/calculator_engine.dart';
 Future<void> showCalculatorSheet(BuildContext context) {
   return showModalBottomSheet(
     context: context,
-    backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+    // Scroll-controlled so the sheet may take the height its keypad needs;
+    // without it the sheet is capped at half the screen and the bottom row of
+    // keys is clipped.
+    isScrollControlled: true,
+    useRootNavigator: true,
+    backgroundColor: Pastels.page,
+    barrierColor: const Color(0x6B061633),
     shape: const RoundedRectangleBorder(
-      borderRadius:
-          BorderRadius.vertical(top: Radius.circular(AppDimens.radiusLg)),
+      borderRadius: BorderRadius.vertical(top: Radius.circular(32)),
     ),
     builder: (context) => const CalculatorSheet(),
   );
@@ -41,8 +46,7 @@ class _CalculatorSheetState extends State<CalculatorSheet> {
             _result = null;
             _justEvaluated = false;
           } else if (_expression.isNotEmpty) {
-            _expression =
-                _expression.substring(0, _expression.length - 1);
+            _expression = _expression.substring(0, _expression.length - 1);
             _result = null;
           }
         case '=':
@@ -74,56 +78,97 @@ class _CalculatorSheetState extends State<CalculatorSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    // Six rows of fixed 52pt keys plus the display came to more than a short
+    // phone gives a bottom sheet, and the last row was clipped behind an
+    // overflow stripe.
+    //
+    // Two things fix it together, and both are needed. The keys are sized from
+    // the *screen* rather than from the incoming constraints — a bottom sheet
+    // is handed loose constraints, so measuring those just returns the whole
+    // screen and computes a height that does not fit. And the whole thing sits
+    // in a scroll view, because on a 568pt phone even 44pt keys (the minimum
+    // tap target, below which shrinking is worse than scrolling) do not fit,
+    // and scrolling a keypad is better than losing a row of it.
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    const chrome = 200.0; // title, display, spacing and padding
+    final keyHeight =
+        ((screenHeight * 0.72 - chrome) / _rows.length - 6).clamp(44.0, 56.0);
 
     return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(
-          AppDimens.screenPadding,
-          AppDimens.space4,
-          AppDimens.screenPadding,
-          AppDimens.space4,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('Calculator', style: theme.textTheme.headlineSmall),
-            const SizedBox(height: AppDimens.space3),
-            Container(
-              padding: const EdgeInsets.all(AppDimens.space4),
-              alignment: Alignment.centerRight,
-              decoration: BoxDecoration(
-                color: theme.colorScheme.onSurface.withOpacity(0.05),
-                borderRadius: BorderRadius.circular(AppDimens.radiusMd),
-              ),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
-                child: Text(
-                  _display,
-                  maxLines: 1,
-                  style: theme.textTheme.displaySmall?.copyWith(
-                    fontFeatures: const [FontFeature.tabularFigures()],
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: screenHeight * 0.78),
+        child: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 44,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFD5DBE5),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
                   ),
                 ),
-              ),
-            ),
-            const SizedBox(height: AppDimens.space4),
-            for (final row in _rows) ...[
-              Row(
-                children: [
-                  for (final key in row)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.all(3),
-                        child: _CalcKey(label: key, onTap: () => _tap(key)),
+                const SizedBox(height: 16),
+                Text(
+                  'Calculator',
+                  textAlign: TextAlign.center,
+                  style: AppTypography.brand(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w800,
+                    color: Pastels.ink,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+                  alignment: Alignment.centerRight,
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(color: const Color(0xFFE6E9F0)),
+                  ),
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      _display,
+                      maxLines: 1,
+                      style: AppTypography.brand(
+                        fontSize: 36,
+                        fontWeight: FontWeight.w800,
+                        color: Pastels.ink,
+                      ).copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
-                ],
-              ),
-            ],
-          ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                for (final row in _rows)
+                  Row(
+                    children: [
+                      for (final key in row)
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.all(3),
+                            child: _CalcKey(
+                              label: key,
+                              height: keyHeight,
+                              onTap: () => _tap(key),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -143,13 +188,19 @@ class _CalcKey extends StatelessWidget {
   final String label;
   final VoidCallback onTap;
 
-  const _CalcKey({required this.label, required this.onTap});
+  /// Set by the sheet from the room it actually has.
+  final double height;
+
+  const _CalcKey({
+    required this.label,
+    required this.onTap,
+    this.height = 52,
+  });
 
   static const _displayOverrides = {'*': '×', '/': '÷', '²': 'x²'};
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
     final isEquals = label == '=';
     final isAction = 'C⌫√²%()'.contains(label);
     final isOperator = '+-*/'.contains(label);
@@ -157,30 +208,35 @@ class _CalcKey extends StatelessWidget {
     final Color background;
     final Color foreground;
     if (isEquals) {
-      background = theme.colorScheme.primary;
+      background = AppColors.primary;
       foreground = Colors.white;
     } else if (isOperator || isAction) {
-      background = theme.colorScheme.primary.withOpacity(0.08);
-      foreground = theme.colorScheme.primary;
+      background = Pastels.sky.fill;
+      foreground = Pastels.sky.deep;
     } else {
-      background = theme.colorScheme.onSurface.withOpacity(0.05);
-      foreground = theme.colorScheme.onSurface;
+      background = Colors.white;
+      foreground = Pastels.ink;
     }
 
     return Material(
       color: background,
-      borderRadius: BorderRadius.circular(AppDimens.radiusMd),
+      shape: StadiumBorder(
+        side: isEquals || isOperator || isAction
+            ? BorderSide.none
+            : const BorderSide(color: Color(0xFFE6E9F0)),
+      ),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(AppDimens.radiusMd),
+        customBorder: const StadiumBorder(),
         child: SizedBox(
-          height: 52,
+          height: height,
           child: Center(
             child: Text(
               _displayOverrides[label] ?? label,
-              style: theme.textTheme.titleLarge?.copyWith(
+              style: AppTypography.brand(
+                fontSize: 20,
+                fontWeight: FontWeight.w800,
                 color: foreground,
-                fontWeight: FontWeight.w700,
               ),
             ),
           ),

@@ -3,31 +3,32 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../providers/auth_provider.dart';
 import '../models/subject.dart';
+import '../../features/achievements/achievements_screen.dart';
+import '../../features/not_found/not_found_screen.dart';
 import '../../features/splash/splash_screen.dart';
 import '../../features/onboarding/onboarding_screen.dart';
 import '../../features/auth/login_screen.dart';
 import '../../features/auth/register_screen.dart';
 import '../../features/auth/forgot_password_screen.dart';
 import '../../features/auth/verify_email_screen.dart';
-import '../../features/auth/username_setup_screen.dart';
-import '../../features/welcome/welcome_screen.dart';
+import '../../features/auth/username_sheet_screen.dart';
 import '../../features/home/home_screen.dart';
 import '../../features/practice/practice_screen.dart';
-import '../../features/subjects/subject_setup_screen.dart';
-import '../../features/progress/progress_screen.dart';
+import '../../features/subjects/all_subjects_screen.dart';
+import '../../features/subjects/subject_sheet.dart';
 import '../../features/history/history_screen.dart';
+import '../../features/history/subject_history_screen.dart';
 import '../../features/exam/exam_screen.dart';
 import '../../features/exam/result_screen.dart';
 import '../../features/leaderboard/leaderboard_screen.dart';
 import '../../features/profile/profile_screen.dart';
-import '../../features/profile/edit_profile_screen.dart';
-import '../../features/profile/change_password_screen.dart';
+import '../../features/profile/offline_screen.dart';
 import '../../features/main/main_shell.dart';
+import 'tab_transition.dart';
 
 class AppRoutes {
   static const splash = '/';
   static const onboarding = '/onboarding';
-  static const welcome = '/welcome';
   static const login = '/login';
   static const register = '/register';
   static const forgotPassword = '/forgot-password';
@@ -35,22 +36,24 @@ class AppRoutes {
   static const usernameSetup = '/username-setup';
   static const home = '/home';
   static const practice = '/practice';
-  static const progress = '/progress';
   static const history = '/history';
   static const profile = '/profile';
-  static const editProfile = '/profile/edit';
-  static const changePassword = '/profile/change-password';
+  static const offline = '/profile/offline';
   static const subjectSetup = '/subject-setup';
+  static const allSubjects = '/subjects';
+  static const mySubjects = '/my-subjects';
   static const leaderboard = '/leaderboard';
+  static const achievements = '/achievements';
 
   static String exam(String id) => '/exam/$id';
   static String examResult(String id) => '/exam/$id/result';
+  static String subjectHistory(String code) =>
+      '/history/${Uri.encodeComponent(code)}';
 }
 
 const _publicPaths = {
   AppRoutes.splash,
   AppRoutes.onboarding,
-  AppRoutes.welcome,
   AppRoutes.login,
   AppRoutes.register,
   AppRoutes.forgotPassword,
@@ -68,6 +71,8 @@ final routerProvider = Provider<GoRouter>((ref) {
     initialLocation: AppRoutes.splash,
     debugLogDiagnostics: false,
     refreshListenable: refresh,
+    // Without this a bad deep link lands the student on GoRouter's debug page.
+    errorBuilder: (context, state) => const NotFoundScreen(),
     redirect: (context, state) {
       final authStatus = ref.read(authProvider).status;
       final path = state.matchedLocation;
@@ -77,7 +82,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         return path == AppRoutes.splash ? null : AppRoutes.splash;
       }
       if (authStatus == AuthStatus.unauthenticated && !isPublic) {
-        return AppRoutes.welcome;
+        return AppRoutes.login;
       }
       return null;
     },
@@ -89,10 +94,6 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: AppRoutes.onboarding,
         builder: (context, state) => const OnboardingScreen(),
-      ),
-      GoRoute(
-        path: AppRoutes.welcome,
-        builder: (context, state) => const WelcomeScreen(),
       ),
       GoRoute(
         path: AppRoutes.login,
@@ -112,7 +113,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: AppRoutes.usernameSetup,
-        builder: (context, state) => const UsernameSetupScreen(),
+        builder: (context, state) => const UsernameSheetScreen(),
       ),
       GoRoute(
         path: '/exam/:id',
@@ -130,41 +131,54 @@ final routerProvider = Provider<GoRouter>((ref) {
             LeaderboardScreen(subject: state.extra as Subject),
       ),
       GoRoute(
-        path: AppRoutes.editProfile,
-        builder: (context, state) => const EditProfileScreen(),
-      ),
-      GoRoute(
-        path: AppRoutes.changePassword,
-        builder: (context, state) => const ChangePasswordScreen(),
+        path: AppRoutes.offline,
+        builder: (context, state) => const OfflineScreen(),
       ),
       GoRoute(
         path: AppRoutes.subjectSetup,
-        builder: (context, state) => SubjectSetupScreen(
-          isOnboarding: state.extra as bool? ?? false,
-        ),
+        builder: (context, state) => const SubjectSetupScreen(),
       ),
       GoRoute(
-        path: AppRoutes.progress,
-        builder: (context, state) => const ProgressScreen(),
+        path: AppRoutes.achievements,
+        builder: (context, state) => const AchievementsScreen(),
+      ),
+      GoRoute(
+        path: '/history/:code',
+        builder: (context, state) =>
+            SubjectHistoryScreen(code: state.pathParameters['code']!),
+      ),
+      GoRoute(
+        path: AppRoutes.mySubjects,
+        builder: (context, state) => const PracticeScreen(standalone: true),
+      ),
+      GoRoute(
+        path: AppRoutes.allSubjects,
+        builder: (context, state) => const AllSubjectsScreen(),
       ),
       ShellRoute(
         builder: (context, state, child) => MainShell(child: child),
         routes: [
+          // pageBuilder, not builder: the default push transition slides in
+          // from the right whichever tab you came from, so going back to Home
+          // travelled the same way as leaving it. See [tabPage].
           GoRoute(
             path: AppRoutes.home,
-            builder: (context, state) => const HomeScreen(),
+            pageBuilder: (context, state) => tabPage(state, const HomeScreen()),
           ),
           GoRoute(
             path: AppRoutes.practice,
-            builder: (context, state) => const PracticeScreen(),
+            pageBuilder: (context, state) =>
+                tabPage(state, const PracticeScreen()),
           ),
           GoRoute(
             path: AppRoutes.history,
-            builder: (context, state) => const HistoryScreen(),
+            pageBuilder: (context, state) =>
+                tabPage(state, const HistoryScreen()),
           ),
           GoRoute(
             path: AppRoutes.profile,
-            builder: (context, state) => const ProfileScreen(),
+            pageBuilder: (context, state) =>
+                tabPage(state, const ProfileScreen()),
           ),
         ],
       ),

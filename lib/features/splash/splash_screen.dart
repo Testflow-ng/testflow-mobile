@@ -1,11 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../../core/theme/theme.dart';
 import '../../core/providers/app_providers.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/router/app_router.dart';
-import 'widgets/splash_brand.dart';
+import '../../shared/widgets/cloud_mascot.dart';
+import 'widgets/splash_scene.dart';
 
 class SplashScreen extends ConsumerStatefulWidget {
   const SplashScreen({super.key});
@@ -14,34 +16,40 @@ class SplashScreen extends ConsumerStatefulWidget {
   ConsumerState<SplashScreen> createState() => _SplashScreenState();
 }
 
-class _SplashScreenState extends ConsumerState<SplashScreen>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-  late final Animation<double> _logoAnimation;
-  late final Animation<double> _textAnimation;
+class _SplashScreenState extends ConsumerState<SplashScreen> {
+  static const _minimumShow = Duration(milliseconds: 1600);
+  static const _slowAfter = Duration(milliseconds: 2500);
+
+  Timer? _slowTimer;
+  bool _slow = false;
+  bool _started = false;
 
   @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 1100),
-      vsync: this,
-    );
-    _logoAnimation = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0, 0.55, curve: Curves.easeOut),
-    );
-    _textAnimation = CurvedAnimation(
-      parent: _controller,
-      curve: const Interval(0.4, 1, curve: Curves.easeOut),
-    );
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
     _start();
   }
 
   Future<void> _start() async {
     await Future.wait([
-      _controller.forward(),
+      precacheImage(const AssetImage(SplashScene.skyAsset), context),
+      precacheImage(AssetImage(CloudPose.wave.asset), context),
+    ]);
+    if (!mounted) return;
+
+    _slowTimer = Timer(_slowAfter, () {
+      if (mounted) setState(() => _slow = true);
+    });
+
+    // Touching a provider's notifier while the tree builds throws.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+
+    await Future.wait<void>([
       ref.read(authProvider.notifier).bootstrap(),
+      Future<void>.delayed(_minimumShow),
     ]);
     _navigate();
   }
@@ -55,48 +63,19 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
       context.go(AppRoutes.onboarding);
     } else if (authState.isAuthenticated && authState.needsUsername) {
       context.go(AppRoutes.usernameSetup);
-    } else if (authState.isAuthenticated || authState.isGuest) {
+    } else if (authState.isAuthenticated) {
       context.go(AppRoutes.home);
     } else {
-      context.go(AppRoutes.welcome);
+      context.go(AppRoutes.login);
     }
   }
 
   @override
   void dispose() {
-    _controller.dispose();
+    _slowTimer?.cancel();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Scaffold(
-      backgroundColor: theme.scaffoldBackgroundColor,
-      body: Stack(
-        children: [
-          Center(
-            child: SplashBrand(
-              logoAnimation: _logoAnimation,
-              textAnimation: _textAnimation,
-            ),
-          ),
-          Positioned(
-            bottom: AppDimens.space8,
-            left: 0,
-            right: 0,
-            child: FadeTransition(
-              opacity: _textAnimation,
-              child: Text(
-                'By Eddyrus Media',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.labelSmall,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => SplashScene(showLoading: _slow);
 }

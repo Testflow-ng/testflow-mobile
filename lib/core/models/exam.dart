@@ -152,6 +152,33 @@ class ExamResult {
   }
 }
 
+/// A page of [SessionSummary], with the cursor the list needs to ask for more.
+class SessionPage {
+  final List<SessionSummary> sessions;
+  final int page;
+  final bool hasMore;
+
+  const SessionPage({
+    required this.sessions,
+    this.page = 1,
+    this.hasMore = false,
+  });
+
+  factory SessionPage.fromJson(Map<String, dynamic> json) => SessionPage(
+        sessions: (json['sessions'] as List<dynamic>)
+            .map((s) => SessionSummary.fromJson(s as Map<String, dynamic>))
+            .toList(),
+        page: (json['page'] as num?)?.toInt() ?? 1,
+        hasMore: json['hasMore'] as bool? ?? false,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'sessions': sessions.map((s) => s.toJson()).toList(),
+        'page': page,
+        'hasMore': hasMore,
+      };
+}
+
 class SessionSummary {
   final String id;
   final String subjectCode;
@@ -190,6 +217,21 @@ class SessionSummary {
     );
   }
 
+  /// Round-trips through [SessionSummary.fromJson]. The cache stores JSON, so
+  /// every cached model needs the inverse of its parser — and it has to match,
+  /// or a cached list decodes into something subtly different from a fetched
+  /// one.
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'subjectCode': subjectCode,
+        'status': status,
+        'score': score,
+        'correctCount': correctCount,
+        'totalQuestions': totalQuestions,
+        'startedAt': startedAt?.toIso8601String(),
+        'submittedAt': submittedAt?.toIso8601String(),
+      };
+
   bool get isInProgress => status == 'in_progress';
 }
 
@@ -214,6 +256,13 @@ class SubjectStats {
       bestScore: (json['bestScore'] as num?)?.toInt() ?? 0,
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'subjectCode': subjectCode,
+        'attempts': attempts,
+        'averageScore': averageScore,
+        'bestScore': bestScore,
+      };
 }
 
 class StudentStats {
@@ -245,6 +294,15 @@ class StudentStats {
           .toList(),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'totalExams': totalExams,
+        'averageScore': averageScore,
+        'bestScore': bestScore,
+        'totalCorrect': totalCorrect,
+        'totalAnswered': totalAnswered,
+        'perSubject': perSubject.map((s) => s.toJson()).toList(),
+      };
 
   static const empty = StudentStats(
     totalExams: 0,

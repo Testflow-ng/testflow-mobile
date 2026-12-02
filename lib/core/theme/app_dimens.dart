@@ -6,9 +6,9 @@ class AppDimens {
 
   // ─── Border Radius ─────────────────────────────────────────────────────────
   static const double radiusNone = 0;
-  static const double radiusSm = 6;    // 0.375rem
-  static const double radiusMd = 12;   // 0.75rem
-  static const double radiusLg = 24;   // 1.5rem
+  static const double radiusSm = 6; // 0.375rem
+  static const double radiusMd = 12; // 0.75rem
+  static const double radiusLg = 24; // 1.5rem
   static const double radiusCard = 20;
   static const double radiusFull = 9999;
 
@@ -46,7 +46,7 @@ class AppDimens {
   // ─── Button heights ────────────────────────────────────────────────────────
   static const double buttonSm = 36;
   static const double buttonMd = 44;
-  static const double buttonLg = 56;  // matches website h-14 (3.5rem)
+  static const double buttonLg = 56; // matches website h-14 (3.5rem)
 
   // ─── Input height ──────────────────────────────────────────────────────────
   static const double inputHeight = 52;

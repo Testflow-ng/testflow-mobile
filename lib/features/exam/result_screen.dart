@@ -1,137 +1,201 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
 import '../../core/models/exam.dart';
-import '../../core/providers/api_providers.dart';
+import '../../core/offline/offline_providers.dart';
+import '../../core/providers/review_provider.dart';
 import '../../core/router/app_router.dart';
 import '../../core/theme/theme.dart';
-import '../../shared/widgets/widgets.dart';
-import 'widgets/result_question_card.dart';
+import '../../shared/widgets/app_icon.dart';
+import '../../shared/widgets/choice_pill.dart';
+import '../../shared/widgets/cloud_mascot.dart';
+import '../../shared/widgets/one_line_text.dart';
+import '../../shared/widgets/skeleton.dart';
+import '../exam/widgets/exam_parts.dart' show RoundTool;
+import '../history/widgets/history_parts.dart';
+import 'result_copy.dart';
+import 'widgets/result_parts.dart';
 
 final _resultProvider =
     FutureProvider.autoDispose.family<ExamResult, String>((ref, id) {
-  return ref.watch(examRepositoryProvider).getResult(id);
+  return ref.watch(examEngineProvider).getResult(id);
 });
 
-class ResultScreen extends ConsumerWidget {
-  final String sessionId;
-
+class ResultScreen extends ConsumerStatefulWidget {
   const ResultScreen({super.key, required this.sessionId});
 
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final result = ref.watch(_resultProvider(sessionId));
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Result'),
-        leading: IconButton(
-          icon: const Icon(Icons.close_rounded),
-          onPressed: () => context.go(AppRoutes.home),
-        ),
-      ),
-      body: AsyncView(
-        value: result,
-        onRetry: () => ref.invalidate(_resultProvider(sessionId)),
-        builder: (data) => _ResultBody(result: data),
-      ),
-    );
-  }
-}
-
-class _ResultBody extends StatelessWidget {
-  final ExamResult result;
-
-  const _ResultBody({required this.result});
+  final String sessionId;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return ListView(
-      padding: const EdgeInsets.all(AppDimens.screenPadding),
-      children: [
-        _ScoreHero(result: result),
-        const SizedBox(height: AppDimens.space6),
-        Text('Review', style: theme.textTheme.headlineSmall),
-        const SizedBox(height: AppDimens.space4),
-        for (final question in result.questions) ...[
-          ResultQuestionCard(question: question),
-          const SizedBox(height: AppDimens.space3),
-        ],
-        const SizedBox(height: AppDimens.space4),
-        AppButton(
-          label: 'Back to Home',
-          isFullWidth: true,
-          onPressed: () => context.go(AppRoutes.home),
-        ),
-        const SizedBox(height: AppDimens.space6),
-      ],
-    );
-  }
+  ConsumerState<ResultScreen> createState() => _ResultScreenState();
 }
 
-class _ScoreHero extends StatelessWidget {
-  final ExamResult result;
+class _ResultScreenState extends ConsumerState<ResultScreen> {
+  bool _askedForReview = false;
 
-  const _ScoreHero({required this.result});
-
-  Color get _scoreColor {
-    if (result.score >= 70) return AppColors.success;
-    if (result.score >= 50) return AppColors.warning;
-    return AppColors.danger;
+  /// The store rating prompt, once, and only after a good result. The phone
+  /// allows very few of these a year, so each is spent on a pleased moment.
+  void _maybeAskForReview(int score) {
+    if (_askedForReview) return;
+    _askedForReview = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(reviewProvider.notifier).maybeAskAfterResult(score: score);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final id = widget.sessionId;
+    final value = ref.watch(_resultProvider(id));
+    final data = value.valueOrNull;
+    if (data != null) _maybeAskForReview(data.score);
+    return ResultView(
+      result: data,
+      failed: value.hasError && data == null,
+      onRetry: () => ref.invalidate(_resultProvider(id)),
+      onHome: () => context.go(AppRoutes.home),
+    );
+  }
+}
 
-    return AppCard(
-      padding: const EdgeInsets.all(AppDimens.space6),
-      radius: AppDimens.radiusLg,
-      child: Column(
-        children: [
-          TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0, end: result.score / 100),
-            duration: const Duration(milliseconds: 1100),
-            curve: Curves.easeOutCubic,
-            builder: (context, value, _) => SizedBox(
-              width: 128,
-              height: 128,
-              child: Stack(
-                fit: StackFit.expand,
+/// What the result page looks like, from plain data.
+class ResultView extends StatefulWidget {
+  const ResultView({
+    super.key,
+    required this.result,
+    required this.failed,
+    required this.onRetry,
+    required this.onHome,
+  });
+
+  /// Null while it's still loading.
+  final ExamResult? result;
+  final bool failed;
+  final VoidCallback onRetry;
+  final VoidCallback onHome;
+
+  @override
+  State<ResultView> createState() => _ResultViewState();
+}
+
+class _ResultViewState extends State<ResultView> {
+  Outcome? _filter;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = widget.result;
+    final children = <Widget>[
+      Align(
+        alignment: Alignment.centerLeft,
+        child: RoundTool(
+          icon: HugeIcons.strokeRoundedCancel01,
+          label: ResultCopy.close,
+          size: 44,
+          onTap: widget.onHome,
+        ),
+      ),
+      const SizedBox(height: 16),
+    ];
+
+    if (r == null && widget.failed) {
+      children.add(
+        HistoryMessage(
+          pose: CloudPose.sad,
+          text: ResultCopy.loadFailed,
+          line: ResultCopy.checkConnection,
+          button: ResultCopy.retry,
+          onTap: widget.onRetry,
+        ),
+      );
+    } else if (r == null) {
+      children.add(
+        const SkeletonShimmer(
+          child: Column(
+            children: [
+              Skeleton(height: 290, radius: 30),
+              SizedBox(height: 14),
+              Row(
                 children: [
-                  CircularProgressIndicator(
-                    value: value,
-                    strokeWidth: 8,
-                    strokeCap: StrokeCap.round,
-                    color: _scoreColor,
-                    backgroundColor:
-                        theme.colorScheme.onSurface.withOpacity(0.08),
-                  ),
-                  Center(
-                    child: Text(
-                      '${(value * 100).round()}%',
-                      style: theme.textTheme.displaySmall?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
+                  Expanded(child: Skeleton(height: 84, radius: 22)),
+                  SizedBox(width: 10),
+                  Expanded(child: Skeleton(height: 84, radius: 22)),
+                  SizedBox(width: 10),
+                  Expanded(child: Skeleton(height: 84, radius: 22)),
                 ],
               ),
+              SizedBox(height: 28),
+              Skeleton(height: 220, radius: 26),
+            ],
+          ),
+        ),
+      );
+    } else {
+      final shown = _filter == null
+          ? r.questions
+          : r.questions.where((q) => outcomeOf(q) == _filter).toList();
+      children.addAll([
+        ScoreHero(result: r),
+        const SizedBox(height: 14),
+        OutcomeTiles(questions: r.questions),
+        const SizedBox(height: 28),
+        const HistorySection(ResultCopy.review),
+        const SizedBox(height: 12),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (o, label) in [
+              (null, ResultCopy.all),
+              (Outcome.wrong, ResultCopy.wrong),
+              (Outcome.skipped, ResultCopy.skipped),
+              (Outcome.correct, ResultCopy.correct),
+            ])
+              ChoicePill(
+                label: label,
+                selected: _filter == o,
+                onTap: () => setState(() => _filter = o),
+              ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        if (shown.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: OneLineText(
+              ResultCopy.noneHere,
+              alignment: Alignment.center,
+              style: AppTypography.brand(fontSize: 15, color: Pastels.muted),
             ),
           ),
-          const SizedBox(height: AppDimens.space5),
-          Text(
-            result.subjectCode,
-            style: theme.textTheme.labelMedium,
-          ),
-          const SizedBox(height: AppDimens.space1),
-          Text(
-            '${result.correctCount} of ${result.totalQuestions} correct',
-            style: theme.textTheme.titleMedium,
-          ),
+        for (final q in shown) ...[
+          ReviewCard(question: q),
+          const SizedBox(height: 12),
         ],
+      ]);
+    }
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark.copyWith(
+        statusBarColor: Colors.transparent,
+        statusBarBrightness: Brightness.light,
+      ),
+      child: Scaffold(
+        backgroundColor: Pastels.page,
+        body: SafeArea(
+          bottom: false,
+          child: ListView.builder(
+            padding: EdgeInsets.fromLTRB(
+              20,
+              12,
+              20,
+              28 + MediaQuery.paddingOf(context).bottom,
+            ),
+            itemCount: children.length,
+            itemBuilder: (_, i) => children[i],
+          ),
+        ),
       ),
     );
   }

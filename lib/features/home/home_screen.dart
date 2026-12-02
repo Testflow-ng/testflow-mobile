@@ -1,285 +1,270 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
+import '../../core/gamification/xp.dart';
 import '../../core/models/exam.dart';
+import '../../core/models/subject.dart';
+import '../../core/offline/offline_providers.dart';
 import '../../core/providers/auth_provider.dart';
 import '../../core/providers/data_providers.dart';
+import '../../core/providers/streak_provider.dart';
 import '../../core/router/app_router.dart';
 import '../../core/theme/theme.dart';
-import '../../shared/widgets/widgets.dart';
-import '../history/history_screen.dart' show SessionTile;
-import 'widgets/quote_card.dart';
-import 'widgets/resume_card.dart';
-import 'widgets/stats_strip.dart';
-import 'widgets/verify_banner.dart';
+import '../../shared/widgets/one_line_text.dart';
+import '../../shared/widgets/verify_pill.dart';
+import '../main/widgets/app_nav_bar.dart';
+import '../subjects/subject_sheet.dart';
+import 'home_copy.dart';
+import 'widgets/hero_card.dart';
+import 'widgets/home_header.dart';
+import 'widgets/start_exam_sheet.dart';
+import 'widgets/stat_tiles.dart';
+import 'widgets/subject_cards.dart';
+import 'widgets/week_chart.dart';
 
+/// Reads everything Home needs from the providers and hands it to [HomeView].
 class HomeScreen extends ConsumerWidget {
   const HomeScreen({super.key});
 
-  String get _greeting {
-    final hour = DateTime.now().hour;
-    if (hour < 12) return 'Good morning';
-    if (hour < 17) return 'Good afternoon';
-    return 'Good evening';
-  }
-
   Future<void> _refresh(WidgetRef ref) async {
-    ref.invalidate(statsProvider);
-    ref.invalidate(sessionsProvider);
-    try {
-      await Future.wait([
-        ref.read(statsProvider.future),
-        ref.read(sessionsProvider.future),
-      ]);
-    } catch (_) {}
+    // In parallel, and neither throws: a failed refresh leaves the cached
+    // content on screen rather than emptying the page.
+    await Future.wait([
+      ref.read(statsProvider.notifier).refresh(),
+      ref.read(sessionsProvider.notifier).refresh(),
+    ]);
   }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final auth = ref.watch(authProvider);
+    final user = ref.watch(authProvider).user;
+    if (user == null) return const SizedBox.shrink();
 
-    if (auth.isGuest || auth.user == null) return const _GuestHome();
+    final sessions = ref.watch(sessionsProvider).valueOrNull?.value ?? const [];
+    final stats = ref.watch(statsProvider).valueOrNull?.value;
+    final subjects = ref.watch(subjectsProvider).valueOrNull?.value ?? const [];
+    final open = ref.watch(openOfflineSessionProvider) ??
+        sessions.where((s) => s.isInProgress).firstOrNull;
 
-    final user = auth.user!;
-    final stats = ref.watch(statsProvider);
-    final sessions = ref.watch(sessionsProvider);
-    final theme = Theme.of(context);
-
-    final inProgress = sessions.valueOrNull
-        ?.where((session) => session.isInProgress)
-        .firstOrNull;
-    final recent = sessions.valueOrNull
-            ?.where((session) => !session.isInProgress)
-            .take(3)
-            .toList() ??
-        const <SessionSummary>[];
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const AppLogo(size: 28),
-        actions: [
-          if (user.streakCount > 0)
-            Padding(
-              padding: const EdgeInsets.only(right: AppDimens.space2),
-              child: _StreakChip(count: user.streakCount),
-            ),
-          Padding(
-            padding: const EdgeInsets.only(right: AppDimens.screenPadding),
-            child: GestureDetector(
-              onTap: () => context.go(AppRoutes.profile),
-              child: _Avatar(name: user.fullName),
-            ),
-          ),
-        ],
-      ),
-      body: RefreshIndicator(
-        onRefresh: () => _refresh(ref),
-        child: ListView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(AppDimens.screenPadding),
-          children: [
-            Text(
-              '$_greeting,\n${user.firstName}',
-              style: theme.textTheme.displaySmall,
-            ),
-            const SizedBox(height: AppDimens.space5),
-            if (!user.isEmailVerified) ...[
-              const VerifyBanner(),
-              const SizedBox(height: AppDimens.space4),
-            ],
-            if (inProgress != null) ...[
-              ResumeCard(session: inProgress),
-              const SizedBox(height: AppDimens.space4),
-            ],
-            const QuoteCard(),
-            const SizedBox(height: AppDimens.space4),
-            _StartCbtCard(onTap: () => context.go(AppRoutes.practice)),
-            const SizedBox(height: AppDimens.space7),
-            Row(
-              children: [
-                Expanded(
-                  child: Text('Your activity',
-                      style: theme.textTheme.headlineSmall),
-                ),
-                TextButton(
-                  onPressed: () => context.push(AppRoutes.progress),
-                  child: const Text('See all'),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppDimens.space3),
-            stats.maybeWhen(
-              data: (s) => Padding(
-                padding: const EdgeInsets.only(bottom: AppDimens.space4),
-                child: StatsStrip(stats: s),
-              ),
-              orElse: () => const SizedBox.shrink(),
-            ),
-            if (recent.isNotEmpty) ...[
-              for (final session in recent) ...[
-                SessionTile(session: session),
-                const SizedBox(height: AppDimens.space3),
-              ],
-            ] else
-              const EmptyView(
-                icon: Icons.rocket_launch_outlined,
-                title: 'No exams yet',
-                message: 'Your recent exams will show up here.',
-              ),
-            const SizedBox(height: AppDimens.space6),
-          ],
-        ),
-      ),
+    return HomeView(
+      firstName: user.firstName,
+      avatarUrl: user.avatarUrl,
+      emailConfirmed: user.isEmailVerified,
+      streak: ref.watch(streakProvider),
+      sessions: sessions,
+      stats: stats,
+      mySubjects: [
+        for (final s in subjects)
+          if (user.pinnedSubjects.contains(s.id)) s,
+      ],
+      inProgress: open,
+      today: DateTime.now(),
+      onRefresh: () => _refresh(ref),
+      onContinue: (session) => context.push(AppRoutes.exam(session.id)),
+      onStart: (subject) => showStartExamSheet(context, subject),
+      onPickSubjects: () => showSubjectSheet(context),
+      onStreak: () => context.push(AppRoutes.achievements),
+      onHistory: () => context.go(AppRoutes.history),
+      onSeeAll: () => context.push(AppRoutes.mySubjects),
+      onVerify: () => context.push(AppRoutes.verifyEmail),
     );
   }
 }
 
-class _StartCbtCard extends StatelessWidget {
-  final VoidCallback onTap;
+/// What Home looks like, from plain data. Holds no app state, so it can be
+/// rendered on its own.
+class HomeView extends StatelessWidget {
+  const HomeView({
+    super.key,
+    required this.firstName,
+    this.avatarUrl,
+    required this.emailConfirmed,
+    required this.streak,
+    required this.sessions,
+    required this.stats,
+    required this.mySubjects,
+    required this.inProgress,
+    required this.today,
+    required this.onRefresh,
+    required this.onContinue,
+    required this.onStart,
+    required this.onPickSubjects,
+    required this.onStreak,
+    required this.onHistory,
+    required this.onSeeAll,
+    required this.onVerify,
+  });
 
-  const _StartCbtCard({required this.onTap});
+  final String firstName;
+  final String? avatarUrl;
+  final bool emailConfirmed;
+  final int streak;
+  final List<SessionSummary> sessions;
+  final StudentStats? stats;
+  final List<Subject> mySubjects;
+  final SessionSummary? inProgress;
+  final DateTime today;
+  final Future<void> Function() onRefresh;
+  final ValueChanged<SessionSummary> onContinue;
+  final ValueChanged<Subject> onStart;
+  final VoidCallback onPickSubjects;
+  final VoidCallback onStreak;
+  final VoidCallback onHistory;
+  final VoidCallback onSeeAll;
+  final VoidCallback onVerify;
+
+  /// Home shows a few subjects; the rest live behind "See all" (MOBILE-9).
+  static const shownSubjects = 3;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final xp = Xp.forSessions(sessions);
+    final open = inProgress;
+    final first = mySubjects.firstOrNull;
+    final bestScores = {
+      for (final s in stats?.perSubject ?? const <SubjectStats>[])
+        if (s.attempts > 0) s.subjectCode: s.bestScore,
+    };
 
-    return AppCard(
-      color: theme.colorScheme.primary,
-      onTap: onTap,
-      padding: const EdgeInsets.all(AppDimens.space5),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+    final hero = open != null
+        ? HeroCard(
+            title: HomeCopy.continueTitle(open.subjectCode),
+            line: HomeCopy.continueLine,
+            button: HomeCopy.continueButton,
+            onTap: () => onContinue(open),
+          )
+        : first != null
+            ? HeroCard(
+                title: HomeCopy.startTitle(first.code),
+                line: HomeCopy.startLine,
+                button: HomeCopy.startButton,
+                onTap: () => onStart(first),
+              )
+            : HeroCard(
+                title: HomeCopy.pickTitle,
+                line: HomeCopy.pickLine,
+                button: HomeCopy.pickButton,
+                onTap: onPickSubjects,
+              );
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.dark.copyWith(
+        statusBarColor: Colors.transparent,
+        statusBarBrightness: Brightness.light,
+      ),
+      child: Scaffold(
+        backgroundColor: Pastels.page,
+        body: SafeArea(
+          bottom: false,
+          child: RefreshIndicator(
+            onRefresh: onRefresh,
+            color: AppColors.primary,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: EdgeInsets.fromLTRB(
+                20,
+                12,
+                20,
+                24 + AppNavBar.reservedFor(context),
+              ),
               children: [
-                Text(
-                  'Start a CBT practice',
-                  style: theme.textTheme.headlineSmall
-                      ?.copyWith(color: Colors.white),
+                HomeHeader(
+                  firstName: firstName,
+                  avatarUrl: avatarUrl,
+                  level: Xp.levelFor(xp),
+                  levelProgress: Xp.progressWithin(xp),
+                  streak: streak,
+                  onStreak: onStreak,
                 ),
-                const SizedBox(height: AppDimens.space1),
+                const SizedBox(height: 24),
                 Text(
-                  'Timed exams with real past questions',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: Colors.white.withOpacity(0.75),
+                  HomeCopy.title,
+                  style: AppTypography.brand(
+                    fontSize: 32,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -1,
+                    height: 1.05,
+                    color: Pastels.ink,
                   ),
                 ),
+                const SizedBox(height: 18),
+                if (!emailConfirmed) ...[
+                  VerifyPill(onTap: onVerify),
+                  const SizedBox(height: 14),
+                ],
+                hero,
+                const SizedBox(height: 14),
+                StatTiles(
+                  examsTaken: stats?.totalExams ?? 0,
+                  averageScore: stats?.averageScore ?? 0,
+                  onOpen: onHistory,
+                ),
+                if (mySubjects.isNotEmpty) ...[
+                  const SizedBox(height: 28),
+                  _SectionHeading(
+                    title: HomeCopy.yourSubjects,
+                    action: mySubjects.length > shownSubjects
+                        ? HomeCopy.seeAll
+                        : null,
+                    onAction: onSeeAll,
+                  ),
+                  const SizedBox(height: 12),
+                  SubjectCards(
+                    subjects: mySubjects.take(shownSubjects).toList(),
+                    bestScores: bestScores,
+                    onStart: onStart,
+                  ),
+                ],
+                const SizedBox(height: 28),
+                const _SectionHeading(title: HomeCopy.thisWeek),
+                const SizedBox(height: 12),
+                WeekChart(sessions: sessions, today: today),
               ],
             ),
           ),
-          Container(
-            width: 44,
-            height: 44,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: Colors.white.withOpacity(0.18),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.arrow_forward_rounded, color: Colors.white),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StreakChip extends StatelessWidget {
-  final int count;
-
-  const _StreakChip({required this.count});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppDimens.space2,
-        vertical: 3,
-      ),
-      decoration: BoxDecoration(
-        color: AppColors.warning.withOpacity(0.12),
-        borderRadius: BorderRadius.circular(AppDimens.radiusFull),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(
-            Icons.local_fire_department_rounded,
-            size: 14,
-            color: AppColors.warning,
-          ),
-          const SizedBox(width: 3),
-          Text(
-            '$count',
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: theme.colorScheme.onSurface,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Avatar extends StatelessWidget {
-  final String name;
-
-  const _Avatar({required this.name});
-
-  String get _initials {
-    final parts = name.trim().split(RegExp(r'\s+'));
-    if (parts.length == 1) {
-      return parts.first.isEmpty ? '?' : parts.first[0].toUpperCase();
-    }
-    return (parts.first[0] + parts.last[0]).toUpperCase();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Container(
-      width: 36,
-      height: 36,
-      alignment: Alignment.center,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: theme.colorScheme.primary.withOpacity(0.12),
-      ),
-      child: Text(
-        _initials,
-        style: theme.textTheme.labelMedium?.copyWith(
-          color: theme.colorScheme.primary,
-          fontWeight: FontWeight.w800,
         ),
       ),
     );
   }
 }
 
-class _GuestHome extends ConsumerWidget {
-  const _GuestHome();
+class _SectionHeading extends StatelessWidget {
+  const _SectionHeading({required this.title, this.action, this.onAction});
+
+  final String title;
+  final String? action;
+  final VoidCallback? onAction;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return Scaffold(
-      appBar: AppBar(title: const AppLogo(size: 28)),
-      body: EmptyView(
-        icon: Icons.lock_outline_rounded,
-        title: 'Create a free account',
-        message:
-            'Guest mode lets you look around, but you need an account to take exams and track progress.',
-        action: AppButton(
-          label: 'Create Account',
-          onPressed: () async {
-            await ref.read(authProvider.notifier).signOut();
-            if (context.mounted) context.go(AppRoutes.register);
-          },
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Expanded(
+          child: OneLineText(
+            title,
+            style: AppTypography.brand(
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              color: Pastels.ink,
+            ),
+          ),
         ),
-      ),
+        if (action != null)
+          TextButton(
+            onPressed: onAction,
+            style: TextButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              foregroundColor: AppColors.primary,
+              textStyle: AppTypography.brand(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            child: Text(action!),
+          ),
+      ],
     );
   }
 }

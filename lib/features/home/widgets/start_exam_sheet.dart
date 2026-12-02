@@ -1,29 +1,46 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+
 import '../../../core/api/api_exception.dart';
 import '../../../core/models/subject.dart';
+import '../../../core/offline/offline_exam.dart';
+import '../../../core/offline/offline_providers.dart';
 import '../../../core/providers/api_providers.dart';
+import '../../../core/providers/data_providers.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/theme.dart';
-import '../../../shared/widgets/widgets.dart';
+import '../../../shared/widgets/app_icon.dart';
+import '../../../shared/widgets/choice_pill.dart';
+import '../../../shared/widgets/cloud_mascot.dart';
+import '../../../shared/widgets/cloud_sheet.dart';
+import '../../../shared/widgets/dropdown_pill.dart';
+import '../../../shared/widgets/one_line_text.dart';
+import '../../auth/widgets/auth_inputs.dart';
+import '../../practice/practice_copy.dart';
 
 Future<void> showStartExamSheet(BuildContext context, Subject subject) {
-  return showModalBottomSheet(
+  return showModalBottomSheet<void>(
     context: context,
+    // The root navigator, or the shell's floating nav bar draws on top of the
+    // sheet and swallows the Start button.
+    useRootNavigator: true,
     isScrollControlled: true,
-    backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(AppDimens.radiusLg)),
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    barrierColor: const Color(0x6B061633),
+    builder: (_) => SingleChildScrollView(
+      child: StartExamSheet(subject: subject),
     ),
-    builder: (context) => StartExamSheet(subject: subject),
   );
 }
 
+/// Pick a topic, how many questions and how long, then start. Optional, so it
+/// can be dragged away (RULE.md MOBILE-8).
 class StartExamSheet extends ConsumerStatefulWidget {
-  final Subject subject;
-
   const StartExamSheet({super.key, required this.subject});
+
+  final Subject subject;
 
   @override
   ConsumerState<StartExamSheet> createState() => _StartExamSheetState();
@@ -32,143 +49,356 @@ class StartExamSheet extends ConsumerStatefulWidget {
 class _StartExamSheetState extends ConsumerState<StartExamSheet> {
   static const _countOptions = [10, 20, 30, 40, 50];
 
-  late int _questionCount;
-  bool _isStarting = false;
-  String? _error;
+  SubjectTopic? _topic;
+  late int _count = _defaultCount(widget.subject.questionCount);
+  double _pace = 1;
 
-  @override
-  void initState() {
-    super.initState();
-    final available = widget.subject.questionCount;
-    _questionCount = available >= 20 ? 20 : _clampToAvailable(available);
-  }
+  /// Set when the student picks Custom; null means use [_pace].
+  int? _customMinutes;
+  bool _starting = false;
+  String? _problem;
 
-  int _clampToAvailable(int available) {
+  int get _available => _topic?.totalQuestions ?? widget.subject.questionCount;
+
+  static int _defaultCount(int available) {
+    if (available >= 20) return 20;
     for (final option in _countOptions.reversed) {
       if (option <= available) return option;
     }
     return available;
   }
 
-  int get _durationMinutes => _questionCount;
+  List<int> get _counts {
+    final fits = _countOptions.where((o) => o <= _available).toList();
+    return fits.isEmpty ? [_available] : fits;
+  }
 
+  // At least a minute, whatever the pace.
+  int get _paceMinutes => (_count * _pace).round().clamp(1, 180);
+
+  int get _minutes => _customMinutes ?? _paceMinutes;
+
+  void _stepMinutes(int by) => setState(
+        () => _customMinutes = ((_customMinutes ?? _paceMinutes) + by)
+            .clamp(_minMinutes, _maxMinutes),
+      );
+
+  static const _minMinutes = 1;
+  static const _maxMinutes = 180;
+  static const _step = 5;
+
+  void _pickTopic(SubjectTopic? topic) => setState(() {
+        _topic = topic;
+        if (_count > _available) _count = _defaultCount(_available);
+      });
+
+  /// Ask the server for a paper; fall back to the downloaded bank only when
+  /// the network can't be reached. Any other answer (a 409 saying there are no
+  /// questions, say) is shown, not routed around.
   Future<void> _start() async {
+    if (_starting) return;
     setState(() {
-      _isStarting = true;
-      _error = null;
+      _starting = true;
+      _problem = null;
     });
-
     try {
       final session = await ref.read(examRepositoryProvider).start(
             subject: widget.subject.code,
-            questionCount: _questionCount,
-            durationMinutes: _durationMinutes,
+            questionCount: _count,
+            durationMinutes: _minutes,
+            topicId: _topic?.id,
           );
       if (!mounted) return;
       Navigator.of(context).pop();
       context.push(AppRoutes.exam(session.id));
     } on ApiException catch (e) {
-      setState(() => _error = e.message);
+      if (e.isNetwork && await _startOffline()) return;
+      if (mounted) {
+        setState(
+          () => _problem = e.isNetwork ? PracticeCopy.startFailed : e.message,
+        );
+      }
     } catch (_) {
-      setState(() => _error = 'Could not start the exam. Please try again.');
+      if (await _startOffline()) return;
+      if (mounted) setState(() => _problem = PracticeCopy.startFailed);
     } finally {
-      if (mounted) setState(() => _isStarting = false);
+      if (mounted) setState(() => _starting = false);
+    }
+  }
+
+  /// False when nothing is downloaded, so the caller reports the failure.
+  Future<bool> _startOffline() async {
+    final offline = ref.read(offlineExamProvider);
+    if (!offline.canSit(widget.subject.id)) return false;
+    try {
+      final session = await offline.start(
+        subject: widget.subject,
+        questionCount: _count,
+        durationMinutes: _minutes,
+        topicId: _topic?.id,
+      );
+      if (!mounted) return true;
+      Navigator.of(context).pop();
+      context.push(AppRoutes.exam(session.id));
+      return true;
+    } on OfflineExamException catch (e) {
+      if (mounted) setState(() => _problem = e.message);
+      return true;
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final available = widget.subject.questionCount;
-    final options =
-        _countOptions.where((option) => option <= available).toList();
-    if (options.isEmpty && available > 0) options.add(available);
+    final subject = widget.subject;
+    final downloaded = ref.watch(isDownloadedProvider(subject.id));
+    final topics = [
+      for (final t
+          in ref.watch(subjectTopicsProvider(subject.id)).valueOrNull ??
+              const <SubjectTopic>[])
+        if (t.id != null && t.totalQuestions > 0) t,
+    ];
 
-    return Padding(
-      padding: EdgeInsets.only(
-        left: AppDimens.screenPadding,
-        right: AppDimens.screenPadding,
-        top: AppDimens.space5,
-        bottom:
-            MediaQuery.of(context).viewInsets.bottom + AppDimens.space6,
-      ),
+    return CloudSheet(
+      title: subject.code,
+      lead: subject.displayTitle ?? PracticeCopy.noTitle,
+      pose: CloudPose.think,
+      handle: true,
       child: Column(
-        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(widget.subject.code,
-                        style: theme.textTheme.labelMedium),
-                    const SizedBox(height: AppDimens.space1),
-                    Text(widget.subject.title,
-                        style: theme.textTheme.headlineSmall),
-                  ],
-                ),
+          if (_problem != null) FormProblem(message: _problem!),
+          if (topics.isNotEmpty) ...[
+            const ChoiceLabel(PracticeCopy.topic),
+            DropdownPill(
+              semanticLabel: PracticeCopy.chooseTopic,
+              selected: _topic?.id ?? '',
+              onSelected: (id) => _pickTopic(
+                id.isEmpty ? null : topics.firstWhere((t) => t.id == id),
               ),
-              TextButton.icon(
-                onPressed: () {
-                  Navigator.of(context).pop();
-                  context.push(AppRoutes.leaderboard, extra: widget.subject);
-                },
-                icon: const Icon(Icons.leaderboard_outlined,
-                    size: AppDimens.iconSm),
-                label: const Text('Top 10'),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppDimens.space5),
-          if (_error != null) ...[
-            Text(
-              _error!,
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: AppColors.danger,
-              ),
+              options: [
+                const DropdownOption('', PracticeCopy.allTopics),
+                for (final t in topics) DropdownOption(t.id!, t.name),
+              ],
             ),
-            const SizedBox(height: AppDimens.space4),
+            const SizedBox(height: 18),
           ],
-          Text('Number of questions', style: theme.textTheme.titleSmall),
-          const SizedBox(height: AppDimens.space3),
-          Wrap(
-            spacing: AppDimens.space2,
+          const ChoiceLabel(PracticeCopy.questions),
+          _Choices(
             children: [
-              for (final option in options)
-                ChoiceChip(
-                  label: Text('$option'),
-                  selected: _questionCount == option,
-                  onSelected: (_) => setState(() => _questionCount = option),
-                  shape: const StadiumBorder(),
+              for (final n in _counts)
+                ChoicePill(
+                  label: '$n',
+                  selected: _count == n,
+                  onTap: () => setState(() => _count = n),
                 ),
             ],
           ),
-          const SizedBox(height: AppDimens.space5),
-          Row(
+          const SizedBox(height: 18),
+          const ChoiceLabel(PracticeCopy.time),
+          _Choices(
             children: [
-              Icon(
-                Icons.timer_outlined,
-                size: AppDimens.iconSm,
-                color: theme.colorScheme.onSurface.withOpacity(0.5),
-              ),
-              const SizedBox(width: AppDimens.space2),
-              Text(
-                '$_durationMinutes minutes, one minute per question',
-                style: theme.textTheme.bodySmall,
+              for (final entry in PracticeCopy.paces.entries)
+                ChoicePill(
+                  label: entry.key,
+                  selected: _customMinutes == null && _pace == entry.value,
+                  onTap: () => setState(() {
+                    _pace = entry.value;
+                    _customMinutes = null;
+                  }),
+                ),
+              ChoicePill(
+                label: PracticeCopy.custom,
+                selected: _customMinutes != null,
+                onTap: () => setState(() => _customMinutes ??= _paceMinutes),
               ),
             ],
           ),
-          const SizedBox(height: AppDimens.space6),
-          AppButton(
-            label: 'Start Exam',
-            isFullWidth: true,
-            isLoading: _isStarting,
-            onPressed: available == 0 ? null : _start,
+          if (_customMinutes != null) ...[
+            const SizedBox(height: 12),
+            _MinutesStepper(
+              minutes: _customMinutes!,
+              onLess: _customMinutes! > _minMinutes
+                  ? () => _stepMinutes(-_step)
+                  : null,
+              onMore: _customMinutes! < _maxMinutes
+                  ? () => _stepMinutes(_step)
+                  : null,
+            ),
+          ],
+          const SizedBox(height: 20),
+          _Note(
+            icon: HugeIcons.strokeRoundedClock01,
+            text: PracticeCopy.summary(_count, _minutes),
+          ),
+          if (downloaded) ...[
+            const SizedBox(height: 8),
+            const _Note(
+              icon: HugeIcons.strokeRoundedDownload04,
+              text: PracticeCopy.offline,
+            ),
+          ],
+          const SizedBox(height: 18),
+          SubmitPill(
+            label: PracticeCopy.start,
+            onPressed: _start,
+            busy: _starting,
+          ),
+          const SizedBox(height: 8),
+          Center(
+            child: TextButton.icon(
+              onPressed: () {
+                Navigator.of(context).pop();
+                context.push(AppRoutes.leaderboard, extra: subject);
+              },
+              style: TextButton.styleFrom(
+                minimumSize: const Size(48, 48),
+                foregroundColor: AppColors.primary,
+                textStyle: AppTypography.brand(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              icon: const AppIcon(
+                HugeIcons.strokeRoundedAward01,
+                size: 18,
+                color: AppColors.primary,
+              ),
+              label: const Text(PracticeCopy.top10),
+            ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Option pills, wrapping onto a second line rather than hiding any off the
+/// edge (RULE.md MOBILE-10).
+class _Choices extends StatelessWidget {
+  const _Choices({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(spacing: 8, runSpacing: 8, children: children);
+  }
+}
+
+class _Note extends StatelessWidget {
+  const _Note({required this.icon, required this.text});
+
+  final List<List<dynamic>> icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        AppIcon(icon, size: 18, color: Pastels.muted),
+        const SizedBox(width: 8),
+        Expanded(
+          child: OneLineText(
+            text,
+            style: AppTypography.brand(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: Pastels.muted,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Custom time: minus, the minutes, plus.
+class _MinutesStepper extends StatelessWidget {
+  const _MinutesStepper({
+    required this.minutes,
+    required this.onLess,
+    required this.onMore,
+  });
+
+  final int minutes;
+  final VoidCallback? onLess;
+  final VoidCallback? onMore;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 56,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: BoxDecoration(
+        color: Pastels.page,
+        borderRadius: BorderRadius.circular(56),
+        border: Border.all(color: const Color(0xFFDCE3EE)),
+      ),
+      child: Row(
+        children: [
+          _StepButton(
+            label: PracticeCopy.fewerMinutes,
+            icon: HugeIcons.strokeRoundedMinusSign,
+            onTap: onLess,
+          ),
+          Expanded(
+            child: OneLineText(
+              PracticeCopy.minutes(minutes),
+              alignment: Alignment.center,
+              style: AppTypography.brand(
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                color: Pastels.ink,
+              ),
+            ),
+          ),
+          _StepButton(
+            label: PracticeCopy.moreMinutes,
+            icon: HugeIcons.strokeRoundedPlusSign,
+            onTap: onMore,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StepButton extends StatelessWidget {
+  const _StepButton({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final String label;
+  final List<List<dynamic>> icon;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      label: label,
+      child: Material(
+        color: enabled ? AppColors.primary : const Color(0xFFE6E9F0),
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox.square(
+            dimension: 44,
+            child: Center(
+              child: AppIcon(
+                icon,
+                size: 20,
+                strokeWidth: 2.2,
+                color: enabled ? Colors.white : Pastels.muted,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
