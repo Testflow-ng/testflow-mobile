@@ -14,8 +14,8 @@ class DropdownOption {
 
 /// A pill showing the current choice and a down arrow; tapping it drops a
 /// rounded menu with a tick on the picked option. The menu scrolls when the
-/// list is long (RULE.md MOBILE-9).
-class DropdownPill extends StatelessWidget {
+/// list is long (RULE.md MOBILE-9). The arrow turns up while the menu is open.
+class DropdownPill extends StatefulWidget {
   const DropdownPill({
     super.key,
     required this.options,
@@ -32,18 +32,40 @@ class DropdownPill extends StatelessWidget {
   final double height;
 
   @override
+  State<DropdownPill> createState() => _DropdownPillState();
+}
+
+class _DropdownPillState extends State<DropdownPill> {
+  bool _open = false;
+
+  void _setOpen(bool open) {
+    if (mounted && open != _open) setState(() => _open = open);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final options = widget.options;
+    final selected = widget.selected;
+    final height = widget.height;
     final current = options.firstWhere(
       (o) => o.value == selected,
       orElse: () => options.first,
     );
     return Semantics(
       button: true,
-      label: '$semanticLabel, ${current.label}',
+      label: '${widget.semanticLabel}, ${current.label}',
       excludeSemantics: true,
       child: PopupMenuButton<String>(
-        initialValue: selected,
-        onSelected: onSelected,
+        // No initialValue: the tick marks the pick, so the item doesn't also
+        // need a grey block that ignored the menu's rounded corners.
+        onOpened: () => _setOpen(true),
+        onCanceled: () => _setOpen(false),
+        onSelected: (v) {
+          _setOpen(false);
+          widget.onSelected(v);
+        },
+        clipBehavior: Clip.antiAlias,
+        menuPadding: const EdgeInsets.symmetric(vertical: 6),
         position: PopupMenuPosition.under,
         offset: const Offset(0, 6),
         color: Colors.white,
@@ -107,11 +129,16 @@ class DropdownPill extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 8),
-              const AppIcon(
-                HugeIcons.strokeRoundedArrowDown01,
-                size: 18,
-                strokeWidth: 2,
-                color: Pastels.ink,
+              AnimatedRotation(
+                turns: _open ? 0.5 : 0,
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                child: const AppIcon(
+                  HugeIcons.strokeRoundedArrowDown01,
+                  size: 18,
+                  strokeWidth: 2,
+                  color: Pastels.ink,
+                ),
               ),
             ],
           ),
