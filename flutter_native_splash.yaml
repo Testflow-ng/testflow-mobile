@@ -1,0 +1,19 @@
+# The launch screen the phone shows before Flutter starts.
+# Regenerate after any change:  dart run flutter_native_splash:create
+#
+# Plain sky blue, no image: the Flutter splash (SplashScene) opens on the same
+# colour and fades the sky and mascot in over it, so the hand-off has no flash
+# and the mascot does not appear twice.
+flutter_native_splash:
+  color: "#47A8FE"
+  color_dark: "#47A8FE"
+
+  # Android 12+ always shows the app icon on its launch screen.
+  android_12:
+    color: "#47A8FE"
+    color_dark: "#47A8FE"
+    icon_background_color: "#47A8FE"
+    icon_background_color_dark: "#47A8FE"
+
+  fullscreen: false
+  web: false

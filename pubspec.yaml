@@ -1,0 +1,90 @@
+name: testflow
+description: TestFlow - Premium CBT Platform for Students by Eddyrus Media
+publish_to: "none"
+version: 0.3.0+4
+
+environment:
+  sdk: ">=3.0.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # State management
+  flutter_riverpod: ^2.5.1
+
+  # Navigation
+  go_router: ^13.2.0
+
+  # UI & Animations
+  smooth_page_indicator: ^1.1.0
+
+  # Storage
+  shared_preferences: ^2.2.3
+
+  # Utils
+  package_info_plus: ^8.0.0
+  url_launcher: ^6.3.0
+  dio: ^5.10.0
+  cookie_jar: ^4.0.9
+  dio_cookie_manager: ^3.4.0
+  path_provider: ^2.1.6
+  phosphor_flutter: ^2.1.0
+  flutter_local_notifications: ^22.3.0
+  timezone: ^0.11.1
+  flutter_timezone: ^5.1.0
+  flutter_math_fork: ^0.7.4
+  share_plus: ^12.0.2
+  in_app_review: ^2.0.12
+  # Tells the sync engine the moment a connection comes back, rather than
+  # leaving it to guess from a failed request. See OfflineSync.
+  connectivity_plus: ^6.1.0
+  hugeicons: ^4.4.0
+  google_sign_in: ^7.2.0
+  flutter_svg: ^2.3.0
+  image_picker: ^1.2.3
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+  flutter_native_splash: ^2.4.7
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/images/
+    - assets/images/mascot/
+    - assets/images/objects/
+    - assets/images/backgrounds/
+    - assets/images/brand/
+
+  # Bundled, not fetched. `google_fonts` downloads on first launch, so a cold
+  # start with no data renders the whole app in the platform fallback and then
+  # reflows when the download lands — on the cheap Android handsets most
+  # students use, over patchy data, that is the first impression. These are the
+  # upstream variable fonts; weights come from `fontVariations`
+  # (see AppTypography), so one file covers every weight of a family.
+  fonts:
+    # Licensed under the ITF Free Font License (assets/fonts/Satoshi-LICENSE.txt):
+    # embedding in the app is allowed; the file must not be modified or shared
+    # on its own, so keep it out of any public repository.
+    - family: Satoshi
+      fonts:
+        - asset: assets/fonts/Satoshi-Variable.ttf
+        - asset: assets/fonts/Satoshi-VariableItalic.ttf
+          style: italic
+    - family: Gabarito
+      fonts:
+        - asset: assets/fonts/Gabarito.ttf
+    - family: PlusJakartaSans
+      fonts:
+        - asset: assets/fonts/PlusJakartaSans.ttf
+    - family: SpaceGrotesk
+      fonts:
+        - asset: assets/fonts/SpaceGrotesk.ttf
+    # Logotype only — the splash wordmark and nothing else. See AppTypography.
+    - family: Pacifico
+      fonts:
+        - asset: assets/fonts/Pacifico.ttf

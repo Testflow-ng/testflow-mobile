@@ -1,0 +1,16 @@
+# Copy to android/key.properties and fill in. Never commit the real file - it
+# is gitignored, and so are *.jks and *.keystore.
+#
+# Generate the keystore once:
+#
+#   keytool -genkey -v -keystore ~/testflow-upload.jks \
+#     -keyalg RSA -keysize 2048 -validity 10000 -alias upload
+#
+# Then back it up somewhere you will still have in five years. The upload key
+# cannot be rotated by you: lose it and this listing can never be updated
+# again, and the only remedy is asking Google to reset it.
+
+storePassword=
+keyPassword=
+keyAlias=upload
+storeFile= 
